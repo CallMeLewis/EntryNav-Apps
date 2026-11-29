@@ -1,6 +1,6 @@
 [package]
 name = "ena-diag"
-description = "HSFZ and UDS through the car's diagnostic gateway, the diagnostic lease and the gateway search, as src/collector.c does them"
+description = "HSFZ and UDS through the car's diagnostic gateway, the diagnostic lease and the gateway search, as the C workers did them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

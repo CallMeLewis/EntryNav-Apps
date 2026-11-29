@@ -1,5 +1,5 @@
 """Exercise BoostDeck's worker, boostdeck-collector, against a loopback HSFZ gateway; no car needed. It runs every build
-in ENA_WORKERS (tests/support/workers.py), the C build by default. The other worker tests share its gateway helpers
+in ENA_WORKERS (tests/support/workers.py), the PC build by default. The other worker tests share its gateway helpers
 (frame, exact) and readings."""
 import re
 import socket

@@ -56,7 +56,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUCKET = "darkzone-updates"
 REPO = "CallMeLewis/EntryNav-Apps"  # gh would otherwise pick the upstream fork parent
 # What the archives are built from. Once v<version> is tagged, none of it may change before the rest of the apps publish.
-# rust holds the workers --workers rust packages. The image archives aren't committed, so their generators are listed.
+# rust holds the workers. The image archives aren't committed, so their generators are listed.
 APP_PATHS = ("VERSION", "Makefile", "src", "rust", "plugin", "catalog", "install", "sdk", "third-party", "toolchain",
              "tools/package_release.py", "tools/make_bars.py", "tools/make_drive_apps.py", "tools/shift_art.py")
 BASE_URL = "https://updates.darkzone.dev"
@@ -342,7 +342,7 @@ def publish_dev(args):
     plugins = chosen(args.ids)
     out = ROOT / "dist" / "dev"
     out.mkdir(parents=True, exist_ok=True)
-    run(sys.executable, "tools/package_release.py", "--workers", args.workers, "--version", version, out, *plugins)
+    run(sys.executable, "tools/package_release.py", "--version", version, out, *plugins)
     for plugin in plugins:
         archive = out / f"{plugin}-{version}-armhf.tar"
         data = archive.read_bytes()
@@ -353,7 +353,7 @@ def publish_dev(args):
                           "--stability", "experimental", "--notes-file", str(notes_file),
                           "--source-commit", head, "--min-app", str(MIN_APP))
             flare_publish("--dev", "describe", str(ROOT / "catalog" / f"{plugin}.toml"))
-        print(f"Published dev {plugin} {version} ({args.workers} workers, {hashlib.sha256(data).hexdigest()[:12]}…) from {head[:7]}.", flush=True)
+        print(f"Published dev {plugin} {version} ({hashlib.sha256(data).hexdigest()[:12]}…) from {head[:7]}.", flush=True)
     flare_publish("--dev", "verify")
 
 
@@ -392,8 +392,7 @@ def main():
     p.set_defaults(func=publish)
     p = commands.add_parser("publish-dev", help="publish test archives to Flare Drive's dev catalog (no GitHub tag)")
     p.add_argument("--version", required=True, help="test or beta version, e.g. 0.1.4-test.1")
-    p.add_argument("--workers", choices=["rust", "c"], default="rust", help="worker build to package (default: rust)")
-    p.add_argument("--notes", default="Dev test build with Rust workers.", help="short release note")
+    p.add_argument("--notes", default="Dev test build.", help="short release note")
     p.add_argument("ids", nargs="*", help="plugins to publish (default: all)")
     p.set_defaults(func=publish_dev)
     p = commands.add_parser("stability")

@@ -1,5 +1,5 @@
-//! shift-deck: ShiftDeck's worker (src/shift_deck.cpp). A port of src/collector.c's SHIFT_DECK_ONLY build that sends
-//! the same frames and exits the same way. It reads OBD engine speed (01 0C) and road speed (01 0D) from the DME and
+//! shift-deck: ShiftDeck's worker (src/shift_deck.cpp). A port of the C worker it replaced that sends the same
+//! frames and exits the same way. It reads OBD engine speed (01 0C) and road speed (01 0D) from the DME and
 //! sends each reading to the app as a 16-byte drive frame (ena_diag::gauge::DriveFrame) on UDP 127.0.0.1:42863. It
 //! only reads.
 //!   shift-deck --host IPv4 [--port 6801] [--udp-port 42863] [--cycles 1-1000]

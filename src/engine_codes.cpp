@@ -1,5 +1,5 @@
 // Engine Fault Codes: reads and clears the DME's fault memory from iDrive. Ported from upstream's engine_codes.cpp.
-// The engine-codes worker does the diagnostics (src/collector.c, ENGINE_CODES_ONLY); this plugin starts it, collects
+// The engine-codes worker does the diagnostics (rust/engine-codes); this plugin starts it, collects
 // what it prints, and shows the codes four to a page with a description from src/dme_descriptions.h.
 #include "plugin_factory.h"
 #include "diagnostic_worker.h"

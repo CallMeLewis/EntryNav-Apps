@@ -1,5 +1,5 @@
 //! HSFZ, BMW's diagnostics over TCP, to the gateway on port 6801, and one UDS request and its answer through it
-//! (connect_gw, ready, transfer and exchange in src/collector.c).
+//! (connect_gw, ready, transfer and exchange in the C workers).
 //!
 //! A frame is a 4-byte length, a 2-byte control word and the body. Diagnostic messages (control 1) carry the tester's
 //! address F4, the ECU's address and the UDS bytes. The gateway's alive check (control 0x12) gets its answer (0x13)

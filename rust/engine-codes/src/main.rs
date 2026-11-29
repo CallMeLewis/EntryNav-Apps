@@ -1,5 +1,5 @@
 //! engine-codes: the DME's fault memory, for the Engine Fault Codes app (src/engine_codes.cpp). A port of
-//! src/collector.c's ENGINE_CODES_ONLY worker that prints the same lines and exits the same way. It prints a header
+//! the C worker it replaced that prints the same lines and exits the same way. It prints a header
 //! line, then one line per code, "XXXXXX  status SS", which the app pages through and describes.
 //!   engine-codes --host IPv4 --codes   reads the codes; only reads
 //!   engine-codes --host IPv4 --clear   clears the fault memory (UDS 14 FF FF FF), then reads the codes again

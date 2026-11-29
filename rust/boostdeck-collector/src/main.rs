@@ -1,5 +1,5 @@
-//! boostdeck-collector: BoostDeck's worker (src/boost_deck.cpp). A port of src/collector.c's default build that sends
-//! the same frames, prints the same lines and exits the same way. It reads nine DIDs with UDS ReadDataByIdentifier
+//! boostdeck-collector: BoostDeck's worker (src/boost_deck.cpp). A port of the C worker it replaced that sends the
+//! same frames, prints the same lines and exits the same way. It reads nine DIDs with UDS ReadDataByIdentifier
 //! (22), eight from the DME (12) and the transmission temperature from the EGS (18), and sends the readings to the app
 //! as a text frame (ena_diag::gauge::encode) on UDP 127.0.0.1:42860 after every pass. It only reads.
 //!   boostdeck-collector (--host IPv4 | --demo) [--port 6801] [--udp-port 42860] [--cycles N] [--no-trans] [--trace]

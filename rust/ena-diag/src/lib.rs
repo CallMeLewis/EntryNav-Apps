@@ -1,4 +1,4 @@
-//! What the Rust workers share, ported from src/collector.c, src/diagnostic_lease.h and src/gauge_core.c: HSFZ to the
+//! What the workers share, ported from the C workers they replaced and src/diagnostic_lease.h: HSFZ to the
 //! car's diagnostic gateway and UDS through it (hsfz), the loopback lock every worker takes before it talks to the
 //! gateway (lease), finding the gateway on the car-side Ethernet (gateway), and the gauge workers' readings and the
 //! frames they send the apps (gauge). Each function keeps the C's timeouts, messages and results, so the workers built
@@ -28,7 +28,7 @@ pub fn running() -> bool {
     RUNNING.load(Ordering::Relaxed)
 }
 
-/// Ends the run as a signal would, for a worker that can't go on (collector.c's running = 0).
+/// Ends the run as a signal would, for a worker that can't go on (the C workers' running = 0).
 pub fn end_run() {
     RUNNING.store(false, Ordering::Relaxed);
 }
@@ -142,7 +142,7 @@ pub fn strtoul_base(s: &[u8], base: u32) -> (c_ulong, bool) {
     (if negative { value.wrapping_neg() } else { value }, rest)
 }
 
-/// number() of collector.c: a decimal argument from lo to hi, or "Invalid number" and exit 2.
+/// The C workers' number(): a decimal argument from lo to hi, or "Invalid number" and exit 2.
 #[allow(clippy::unnecessary_cast)] // unsigned long is 32 bits on the head unit, 64 on a PC
 pub fn number(s: &[u8], lo: u32, hi: u32) -> u32 {
     let (n, rest) = strtoul(s);

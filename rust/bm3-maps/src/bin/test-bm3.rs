@@ -1,6 +1,6 @@
-//! test-bm3: tests/native/test_bm3.c's checks of src/bm3.c, one for one, run on the Rust port in src/lib.rs. Like the C
-//! program it prints each failure on stderr and exits 1, or prints one line and exits 0, so tests/test_bm3_worker.py
-//! runs both builds of it the same way. cargo test runs the same checks.
+//! test-bm3: the checks of src/lib.rs that the C worker's test program made, one for one. It prints each failure on
+//! stderr and exits 1, or prints one line and exits 0, and tests/test_bm3_worker.py runs it from each build of the
+//! workers. cargo test runs the same checks.
 
 use bm3_maps::{
     burble_table, clear_dynamic_did, define_marker_did, marker_profile, profile_for, read_marker_did, read_memory,
@@ -64,7 +64,7 @@ fn rom_of(m: &[u8]) -> Option<&'static str> {
     marker_profile(m).ok().map(|p| p.rom)
 }
 
-/// Every check, as test_bm3.c makes them; the failures, each with its line here.
+/// Every check, as the C test program made them; the failures, each with its line here.
 fn failures() -> Vec<String> {
     let mut failed = Vec::new();
     macro_rules! check {
@@ -202,7 +202,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_check_of_test_bm3_c_passes() {
+    fn every_check_passes() {
         assert_eq!(super::failures(), Vec::<String>::new());
     }
 }

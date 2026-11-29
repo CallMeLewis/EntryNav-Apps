@@ -1,6 +1,6 @@
 [package]
 name = "ena-gateway"
-description = "Finds the diagnostic gateway and checks the route to it for setup.sh, a port of src/collector.c's GATEWAY_TOOL"
+description = "Finds the diagnostic gateway and checks the route to it for setup.sh, ported from the C tool it replaced"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

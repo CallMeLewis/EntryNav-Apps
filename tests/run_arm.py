@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The ARM checks, with the car's own libraries under QEMU. Run in the QEMU image after the ARM build:
+"""The ARM checks of the apps' libraries, with the car's own libraries under QEMU: each app loads as iDrive loads it,
+its vtable matches the car's bmw::PluginApp, and the apps start their workers with the car's glibc. tests/run_rust.py
+checks the workers. Run in the QEMU image after the ARM build:
 
     bash toolchain/tc.sh make arm
     bash toolchain/qemu.sh python3 tests/run_arm.py
@@ -45,19 +47,6 @@ def main():
     run("vtables", [sys.executable, str(ROOT / "tests/support/check_vtable.py"), SYSROOT,
                     *[f"{ARM / lib}:{vtable}" for lib, _, vtable in PLUGINS]])
     run("worker spawn", [*QEMU, str(ARM / "test-spawn"), "--hu-glibc"])
-    run("bm3 markers and requests", [*QEMU, str(ARM / "test-bm3")], "passed")
-    # No gateway under QEMU: the map worker must report it and exit 1 without hanging.
-    run("bm3-maps without a gateway", [*QEMU, str(ARM / "bm3-maps"), "--host", "127.0.0.1", "--port", "1", "--status"],
-        "Diagnostic gateway unavailable", 1)
-    run("mhd-maps without a gateway", [*QEMU, str(ARM / "mhd-maps"), "--host", "127.0.0.1", "--port", "1", "--map", "1"],
-        "Diagnostic gateway unavailable", 1)
-    run("engine-codes without a gateway", [*QEMU, str(ARM / "engine-codes"), "--host", "127.0.0.1", "--port", "1", "--codes"],
-        "Diagnostic gateway unavailable", 0)
-    # The workers start and parse their arguments with the car's C library (demo mode sends to a local UDP port).
-    run("boostdeck-collector demo", [*QEMU, str(ARM / "boostdeck-collector"), "--demo", "--cycles", "2"], "")
-    # Nothing answers under QEMU: discovery must time out cleanly with exit 1.
-    run("ena-gateway discover", [*QEMU, str(ARM / "ena-gateway"), "discover", "--to", "127.0.0.1", "--wait", "200"],
-        "", 1)
     print("PASS all ARM checks")
 
 

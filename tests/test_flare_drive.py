@@ -21,7 +21,7 @@ from support.headunit import Unit
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "VERSION").read_text().strip()
 # The archives to test: dist, as tools/package_release.py writes them, or another folder (ENA_DIST, relative to the
-# repository), such as dist/rust for the archives with the Rust workers.
+# repository), such as dist/dev.
 DIST = ROOT / os.environ.get("ENA_DIST", "dist")
 SCRIPTS = Path("/scripts")
 PLUGINS = {"boostdeck": ("BoostDeck", "BOOSTDECK"), "shiftdeck": ("ShiftDeck", "SHIFTDECK"), "bm3-maps": ("Bm3Maps", "BM3MAPS"),

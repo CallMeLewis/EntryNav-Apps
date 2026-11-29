@@ -356,8 +356,8 @@ elf_field() {
 }
 
 # How program $1 runs on the car, from its ELF headers: "dynamic" when it has an interpreter or a dynamic section (the
-# app's library, and the C workers, which the car's loader starts with its C library), "static" for a 32-bit ARM EABI 5
-# program that needs neither (the Rust workers), and "other" for anything else.
+# app's library, which the car's loader starts with its C library), "static" for a 32-bit ARM EABI 5 program that needs
+# neither (the workers and ena-gateway), and "other" for anything else.
 linking() {
     if [ "$(hexdump -n 7 -e '7/1 "%02x"' "$1" 2>/dev/null)" != 7f454c46010101 ]; then
         echo other

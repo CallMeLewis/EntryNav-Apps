@@ -1,7 +1,7 @@
 # Every push and pull request, as five jobs that run side by side: the PC tests, the apps' C++ compiled for errors,
-# ShellCheck, the committed screens matching their generators, and the Rust workers' unit tests and Clippy on the
-# runner's x86_64 Linux. The first four together are make check. The ARM build links against the car's libraries (BMW
-# files), so it runs on a developer's machine with tools/check.py, not here, and so do the Rust unit tests built for the
+# ShellCheck, the committed screens matching their generators, and the Rust workers' unit tests, Clippy and worker tests
+# on the runner's x86_64 Linux. The first four together are make check. The ARM build links against the car's libraries
+# (BMW files), so it runs on a developer's machine with tools/check.py, not here, and so do the workers built for the
 # head unit's ARM target (tests/run_rust.py).
 name: CI
 
@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-cryptography
-      - name: The decoders, each worker against a simulated gateway, and publish_release.py's retry and tag check
+      - name: The apps' frame parser, the signal probe, and publish_release.py's retry and tag check
         run: make test
 
   syntax:
@@ -62,7 +62,7 @@ jobs:
         run: make generated
 
   rust:
-    name: Rust unit tests and Clippy
+    name: Rust unit tests, Clippy and worker tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -79,3 +79,6 @@ jobs:
         run: cargo test --locked
       - name: Clippy on every crate and target, warnings as errors
         run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Each worker, built for the runner, against a simulated gateway
+        working-directory: .
+        run: make test-workers

@@ -1,11 +1,11 @@
-r"""Which builds of a worker the worker tests run, so that one test runs against the C and the Rust build alike.
+r"""Which builds of a worker the worker tests run, so that one test runs against the PC build and the head unit's
+alike.
 
 ENA_WORKERS lists the builds as label=folder pairs separated by commas, folders relative to the repository. Without
-it the tests run the PC build of the C workers, build/, as make test always has. ENA_WORKER_RUNNER is a command put
-before every worker, such as qemu-arm for the ARM builds. tests/run_rust.py sets both:
+it the tests run the PC build, rust/target/release, as make test-workers builds it. ENA_WORKER_RUNNER is a command put
+before every worker, such as qemu-arm for the head unit's build. tests/run_rust.py sets both:
 
-    ENA_WORKERS=c=build-arm,rust=build/rust ENA_WORKER_RUNNER="qemu-arm -L /sysroot ..." \
-        python3 tests/test_engine_codes.py
+    ENA_WORKERS=rust=build/rust ENA_WORKER_RUNNER="qemu-arm -L /sysroot ..." python3 tests/test_engine_codes.py
 """
 
 import os
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def builds():
     """[(label, folder)], in the order ENA_WORKERS gives them."""
     pairs = []
-    for item in os.environ.get("ENA_WORKERS", "c=build").split(","):
+    for item in os.environ.get("ENA_WORKERS", "rust=rust/target/release").split(","):
         label, _, folder = item.strip().partition("=")
         if not label or not folder:
             raise SystemExit(f"ENA_WORKERS: {item!r} is not label=folder")

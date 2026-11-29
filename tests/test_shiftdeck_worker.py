@@ -1,5 +1,5 @@
 """Verify ShiftDeck's worker, shift-deck, on a simulated HSFZ gateway. It runs every build in ENA_WORKERS
-(tests/support/workers.py), the C build by default."""
+(tests/support/workers.py), the PC build by default."""
 import socket
 import struct
 import subprocess

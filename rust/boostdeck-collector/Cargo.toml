@@ -1,6 +1,6 @@
 [package]
 name = "boostdeck-collector"
-description = "BoostDeck's worker: reads eight engine readings and sends them to the app, a port of src/collector.c's default build"
+description = "BoostDeck's worker: reads eight engine readings and sends them to the app, ported from the C worker it replaced"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

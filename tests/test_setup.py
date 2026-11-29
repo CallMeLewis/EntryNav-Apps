@@ -19,7 +19,7 @@ from support.headunit import Unit
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "VERSION").read_text().strip()
 # The archives to test: dist, as tools/package_release.py writes them, or another folder (ENA_DIST, relative to the
-# repository), such as dist/rust for the archives with the Rust workers.
+# repository), such as dist/dev.
 DIST = ROOT / os.environ.get("ENA_DIST", "dist")
 PLUGINS = {"boostdeck": "BoostDeck", "shiftdeck": "ShiftDeck", "bm3-maps": "Bm3Maps", "mhd-maps": "MhdMaps",
            "engine-codes": "EngineCodes"}
@@ -53,13 +53,6 @@ def exits(code):
 
 UNDEFINED = (0xE7F000F0,)  # udf: SIGILL
 FOREVER = (0xEAFFFFFE,)  # b .
-
-
-def is_static(data):
-    """Whether an ELF has neither an interpreter nor a dynamic section."""
-    phoff, = struct.unpack_from("<I", data, 28)
-    size, count = struct.unpack_from("<HH", data, 42)
-    return all(struct.unpack_from("<I", data, phoff + i * size)[0] not in (2, 3) for i in range(count))
 
 
 def setup(plugin):
@@ -135,29 +128,15 @@ class SetupTest(unittest.TestCase):
                 out = self.sh(f"{setup(plugin)} check")
                 self.assertIn("Every check passed", out)
                 self.assertIn("every library and function the app uses exists on this car", out)
+                # The workers are static: check runs them instead of tracing them (glibc 2.15's loader crashes
+                # tracing a static program and then names nothing missing).
                 for name in (WORKERS[plugin], "ena-gateway"):
-                    static = is_static(self.release_file(plugin, name).read_bytes())
-                    line = f"info  {name} is statically linked: it needs no library on this car, and it runs here"
-                    (self.assertIn if static else self.assertNotIn)(line, out)
+                    self.assertIn(f"info  {name} is statically linked: it needs no library on this car, and it runs "
+                                  "here", out)
         self.assertEqual(list(self.unit.path("opt/hmi/data/ro/Plugins").iterdir()), [])
         self.assertEqual(sorted(p.name for p in self.unit.path("etc/firewall").iterdir()),
                          ["HDRadio.rules", "sshd.rules", "whitelist.rules"])
         self.assertEqual(self.unit.rules(), [])
-
-    def test_a_static_worker_runs_instead_of_being_traced(self):
-        """glibc 2.15's loader crashes tracing a static program and then names nothing missing, so check runs a Rust
-        worker instead: with no arguments it prints its usage and exits 2."""
-        rust = ROOT / "build" / "rust"
-        if not (rust / "bm3-maps").is_file():
-            self.skipTest("build/rust has no Rust workers: make rust")
-        for name in ("bm3-maps", "ena-gateway"):
-            self.replace_in_release("bm3-maps", name, (rust / name).read_bytes())
-        out = self.sh(f"{setup('bm3-maps')} check")
-        self.assertIn("info  bm3-maps is statically linked: it needs no library on this car, and it runs here", out)
-        self.assertIn("info  ena-gateway is statically linked", out)
-        self.assertIn("ok    every library and function the app uses exists on this car", out)
-        self.install("bm3-maps")
-        self.assertIn("files: intact", self.sh(f"{installed('bm3-maps')} status"))
 
     def test_a_static_program_that_does_not_run_stops_the_install(self):
         """Each of these passed the loader's trace before, which crashed on it and printed nothing missing."""

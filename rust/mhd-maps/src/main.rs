@@ -1,5 +1,5 @@
-//! mhd-maps: MHD+ live controls for the MHD+ Suite app (src/mhd_maps.cpp). A port of src/collector.c's MHD_MAPS_ONLY
-//! worker that sends the same requests in the same order, prints the same line and exits the same way.
+//! mhd-maps: MHD+ live controls for the MHD+ Suite app (src/mhd_maps.cpp). A port of the C worker it
+//! replaced that sends the same requests in the same order, prints the same line and exits the same way.
 //!   mhd-maps --host IPv4 --map 1..4      asks the DME for that map
 //!   mhd-maps --host IPv4 --cooling 0|1   Max Cooling off or on; on only with the engine running
 //! Map switching and Max Cooling aren't BMW jobs: MHD's code in the DME answers them. The commands are the ones

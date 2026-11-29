@@ -1,6 +1,6 @@
-r"""The C and Rust builds of the gauge workers, boostdeck-collector and shift-deck, side by side. Each scenario runs
-every build in ENA_WORKERS against the same pretend gateway, with a pretend app listening for the frames, and compares
-each build with the first, the C, or with what the C did as tests/fixtures records it (tests/support/reference.py).
+r"""The gauge workers, boostdeck-collector and shift-deck, against what the C workers they replaced did. Each scenario
+runs every build in ENA_WORKERS against a pretend gateway, with a pretend app listening for the frames, and compares
+it with the C's result as tests/fixtures records it (tests/support/reference.py).
 
 What can't depend on timing must be the same: stdout, stderr (the trace's clock readings aside), the exit code, the
 frames' format, each reading's sequence of values as the app sees it, the gateway's first requests and which ECU each
@@ -12,13 +12,11 @@ answers and alive checks, oversized and short answers, a gateway that goes silen
 held, given up or asked for by another worker, SIGTERM, the parent going, a gateway that moved, demo mode, and wrong
 arguments.
 
-Needs two builds, as tests/run_rust.py runs it:
-    ENA_WORKERS=c=build-arm,rust=build/rust ENA_WORKER_RUNNER="qemu-arm -L /sysroot ..." \
-        python3 tests/test_gauge_equivalence.py
+The fixtures were recorded under QEMU, so run it as tests/run_rust.py does:
+    ENA_WORKERS=rust=build/rust ENA_WORKER_RUNNER="qemu-arm -L /sysroot ..." python3 tests/test_gauge_equivalence.py
 """
 
 import errno
-import os
 import re
 import socket
 import statistics
@@ -35,7 +33,6 @@ from support import reference
 from test_boostdeck_worker import CAR_VALUES, VALUES, frame
 from test_worker_equivalence import (CRASHED, LEASE_PORT, Lease, Responder, add_tests, check_fixtures, identification,
                                      pairs, run)
-from support.workers import builds
 
 BOOST_DIDS = (0x4201, 0x4205, 0x5889, 0x4A49, 0x580F, 0xDA12, 0x56D7, 0x586F, 0x4300)
 SLOW_DIDS = {0x4201: 1000, 0x580F: 2000, 0xDA12: 2000, 0x4300: 2000}  # and their periods
@@ -625,13 +622,6 @@ class ShiftDeckEquivalence(GaugeEquivalence, unittest.TestCase):
 
 add_tests(BoostDeckEquivalence, BOOSTDECK)
 add_tests(ShiftDeckEquivalence, SHIFTDECK)
-# For tests/record_fixtures.py: both gauge workers' scenarios.
-SCENARIOS = {B: BOOSTDECK, S: SHIFTDECK}
-
-
-def setUpModule():
-    if len(builds()) < 2 and os.environ.get("ENA_REFERENCE") != "fixtures":
-        raise unittest.SkipTest("ENA_WORKERS names one build: nothing to compare (tests/run_rust.py names two)")
 
 
 if __name__ == "__main__":

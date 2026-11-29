@@ -1,16 +1,15 @@
-r"""The C and Rust builds of the one-shot workers, ena-gateway, engine-codes, bm3-maps and mhd-maps, side by side: each
-scenario runs every build in ENA_WORKERS against the same pretend gateway and DME and compares them with the first, the
-C, or with what the C did as tests/fixtures records it (tests/support/reference.py). They must print the same stdout and
-stderr, exit with the same code, send the gateway the same requests, byte for byte and in the same order, leave the
-pretend DME's memory the same, write the same files and take as long when they wait out a timeout. Error paths included:
+r"""The one-shot workers, ena-gateway, engine-codes, bm3-maps and mhd-maps, against what the C workers they replaced
+did: each scenario runs every build in ENA_WORKERS against a pretend gateway and DME and compares it with the C's
+result as tests/fixtures records it (tests/support/reference.py). They must print the same stdout and stderr, exit
+with the same code, send the gateway the same requests, byte for byte and in the same order, leave the pretend DME's
+memory the same, write the same files and take as long when they wait out a timeout. Error paths included:
 no gateway, a gateway that refuses, closes or never answers, the lease held by another worker, SIGTERM part way, and
 wrong arguments. For bm3-maps, which writes to the DME, every write path: a map change accepted, refused with any code,
 unanswered or not taken, burbles and Active Sound alike, and each reason nothing is written (an unknown ROM, a stock or
 MHD-tuned DME, a lost DME, a profile whose addresses the DME refuses).
 
-Needs two builds, or one and the fixtures, as tests/run_rust.py runs it:
-    ENA_WORKERS=c=build-arm,rust=build/rust ENA_WORKER_RUNNER="qemu-arm -L /sysroot ..." \
-        python3 tests/test_worker_equivalence.py
+The fixtures were recorded under QEMU, so run it as tests/run_rust.py does:
+    ENA_WORKERS=rust=build/rust ENA_WORKER_RUNNER="qemu-arm -L /sysroot ..." python3 tests/test_worker_equivalence.py
 """
 
 import os
@@ -28,7 +27,7 @@ from pathlib import Path
 from support import reference
 from test_bm3_worker import legacy_marker, mevd17_marker
 from test_boostdeck_worker import exact, frame
-from support.workers import builds, command
+from support.workers import command
 
 LEASE_PORT = 42861
 IDENT = b"DIAGADR10BMWMAC001122334455BMWVINWBA00000000000000"
@@ -375,7 +374,7 @@ ENA_GATEWAY = {
 
 MARKER = 0x807FFE50  # bootmod3's first address, MG1's
 MEVD17_MARKER = 0x0977FE4C  # its second, where an F20 M140i keeps it
-# The ROMs' addresses (src/bm3_profiles.h): map slot, burble switch, burble timing table.
+# The ROMs' addresses (rust/bm3-maps/src/profiles.rs): map slot, burble switch, burble timing table.
 R1C = (0x4005E006, 0x4005E099, 0x4005E100)  # R1C900000, written with 3E and answered 7E 3D
 MG1 = (0x60038006, 0x60038099, 0x60038100)  # R4C9H5V02 and the S58's F4C9L8R02, 3E too
 D001 = (0xD001D006, 0xD001D099, 0xD001D116)  # 011000, written with 3D and answered 7D
@@ -384,12 +383,12 @@ CAPTURED = bytes.fromhex("1141F2144D88227FC9D6EBF6C0CEE74104BFF6652CF4A3F310CDC3
 
 
 def binary_marker(token):
-    """The MG1 layout (tests/native/test_bm3.c): BM3_, the captured 64-byte block, ~|~, 30 underscores, #token, NUL."""
+    """The MG1 layout (rust/bm3-maps/src/bin/test-bm3.rs): BM3_, the captured 64-byte block, ~|~, 30 underscores, #token, NUL."""
     return (b"BM3_" + CAPTURED + b"~|~" + b"_" * 30 + b"#" + token.encode() + b"\0").ljust(255, b"\xff")
 
 
 def hash_marker(tag):
-    """The S58 layout (tests/native/test_bm3.c): BM3_, bytes without '#', the only '#' at byte 101, the tag, NUL."""
+    """The S58 layout (rust/bm3-maps/src/bin/test-bm3.rs): BM3_, bytes without '#', the only '#' at byte 101, the tag, NUL."""
     block = bytes(0x24 if v == 0x23 else v for v in ((i * 37 + 11) & 0xFF for i in range(4, 101)))
     return (b"BM3_" + block + b"#" + tag.encode()).ljust(255, b"\0")
 
@@ -770,23 +769,20 @@ TOLERANCE = 0.4
 CRASHED = (-6, -11, 134, 139)
 
 
+# What to do about a scenario tests/fixtures doesn't record: the C that recorded them is gone.
+NO_RECORDING = "test new behaviour in the worker's own tests, since the C workers that recorded tests/fixtures are gone"
+
+
 def pairs(worker, scenario, name):
-    """[(reference label, reference, label, result)]: each build's result against the reference's
-    (tests/support/reference.py). Live, each build after the first against the first, then the first against its
-    recording if it has one."""
+    """[(reference label, recorded result, label, result)]: each build that has worker, run through scenario, against
+    what the C did (tests/support/reference.py)."""
     recorded = reference.recorded(worker, name)
-    if reference.mode(worker) == "fixtures":
-        if recorded is None:
-            raise AssertionError(f"tests/fixtures has no {worker} result for this scenario: record it with "
-                                 "tests/record_fixtures.py while the C exists")
-        return [("the recorded C", recorded, label, scenario(command(folder, worker)))
-                for label, folder in reference.present(worker)]
-    runs = [(label, scenario(command(folder, worker))) for label, folder in builds()]
-    (first, result), others = runs[0], runs[1:]
-    compared = [(first, result, label, other) for label, other in others]
-    if recorded is not None:
-        compared.append(("its recording", recorded, first, result))
-    return compared
+    if recorded is None:
+        raise AssertionError(f"tests/fixtures has no {worker} result for this scenario: {NO_RECORDING}")
+    present = reference.present(worker)
+    if not present:
+        raise unittest.SkipTest(f"no build in ENA_WORKERS has {worker}")
+    return [("the recorded C", recorded, label, scenario(command(folder, worker))) for label, folder in present]
 
 
 class Equivalence:
@@ -811,7 +807,7 @@ class Equivalence:
 def check_fixtures(case, worker, scenarios):
     """tests/fixtures/<worker>.json records every scenario, and nothing else."""
     missing, extra = reference.uncovered(worker, scenarios)
-    case.assertEqual(missing, [], f"tests/fixtures/{worker}.json lacks these scenarios: tests/record_fixtures.py")
+    case.assertEqual(missing, [], f"tests/fixtures/{worker}.json lacks these scenarios: {NO_RECORDING}")
     case.assertEqual(extra, [], f"tests/fixtures/{worker}.json records scenarios that no longer exist")
 
 
@@ -845,13 +841,6 @@ add_tests(EngineCodesEquivalence, ENGINE_CODES)
 add_tests(GatewayToolEquivalence, ENA_GATEWAY)
 add_tests(Bm3MapsEquivalence, BM3_MAPS)
 add_tests(MhdMapsEquivalence, MHD_MAPS)
-# For tests/record_fixtures.py: every one-shot worker's scenarios.
-SCENARIOS = {"engine-codes": ENGINE_CODES, "ena-gateway": ENA_GATEWAY, "bm3-maps": BM3_MAPS, "mhd-maps": MHD_MAPS}
-
-
-def setUpModule():
-    if len(builds()) < 2 and os.environ.get("ENA_REFERENCE") != "fixtures":
-        raise unittest.SkipTest("ENA_WORKERS names one build: nothing to compare (tests/run_rust.py names two)")
 
 
 if __name__ == "__main__":

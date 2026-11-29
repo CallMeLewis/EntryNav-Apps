@@ -1,5 +1,5 @@
 // MHD+ Suite (the MhdMaps plugin): MHD+ live controls from iDrive. The mhd-maps worker does the diagnostics
-// (collector.c, MHD_MAPS_ONLY); this plugin starts it and shows the line it prints. A tile asks the DME for that map.
+// (rust/mhd-maps); this plugin starts it and shows the line it prints. A tile asks the DME for that map.
 // OPTIONS has Max Cooling on its own screen with its own result line. MHD has no known read-back of the active map, so
 // no tile is marked and the line says what the DME accepted. One worker at a time: a press while one runs only says so.
 // Independent of and unaffiliated with MHD.

@@ -2,17 +2,16 @@
 
 ## Rust
 
-New components are written in Rust, in `rust/`; C and C++ get fixes only. The C workers are ported one at a time and
-kept until the Rust one has matched them in the car (`tests/run_rust.py`, then `tools/try_on_car.py`). The plugin code
-in `src/*.cpp` and `sdk/` stays C++: it has to match iDrive's C++ interface, built with GCC 4.7. Rust for the head unit
-is static (`armv7-unknown-linux-musleabihf`) and never needs the car's own libraries changed.
+New components are written in Rust, in `rust/`. The six workers are Rust, and the C workers they replaced were deleted
+on 29 November 2026. The plugin code in `src/*.cpp` and `sdk/` stays C++: it has to match iDrive's C++ interface,
+built with GCC 4.7, and gets fixes only. Rust for the head unit is static (`armv7-unknown-linux-musleabihf`) and never
+needs the car's own libraries changed.
 
-Once a Rust worker ships in place of its C one (`tools/package_release.py --workers rust`) and that release has run in
-the car, remove what it replaced in the same change: its code in `src/collector.c`, headers only it used, its Makefile
-rules and its C-only tests. Before that, record the C worker's outputs as fixtures (`tests/record_fixtures.py`, into
-`tests/fixtures`) so the Rust stays checked against the old behaviour; the equivalence tests use them once the C build
-is gone. Delete files nothing references whenever you find them, after checking Flare Drive and AA-EntryNav don't use
-them.
+`tests/fixtures` records what the C workers did in every equivalence scenario, and `tests/run_rust.py` checks the Rust
+workers against it. Keep the fixtures. The C that recorded them is gone, so test new worker behaviour in the worker's
+own tests and unit tests, not with new equivalence scenarios. A change that alters a recorded scenario on purpose edits
+that scenario's result in the fixture, and its commit message says why. Delete files nothing references whenever you
+find them, after checking Flare Drive and AA-EntryNav don't use them.
 
 ## Publishing
 

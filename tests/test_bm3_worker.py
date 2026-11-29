@@ -1,6 +1,6 @@
 """The bm3-maps worker against a simulated DME with bootmod3's map slot, like cauliflowermossgrape's test_bm3_protocol.js
 fixture. Checks that nothing is written unless the marker names a known ROM, and that a map change is read back. Also
-runs test-bm3, tests/native/test_bm3.c's checks of the ROM table and the requests, from each build."""
+runs test-bm3, the checks of the ROM table and the requests, from each build."""
 from pathlib import Path
 import socket
 import struct
@@ -14,7 +14,7 @@ from support.workers import for_each_build
 
 MARKER = 0x807FFE50
 MEVD17_MARKER = 0x0977FE4C  # where an F20 M140i keeps it: bootmod3's second address
-SLOT = 0x4005E006  # R1C900000's map slot (bm3_profiles.h)
+SLOT = 0x4005E006  # R1C900000's map slot (rust/bm3-maps/src/profiles.rs)
 BURBLES = 0x4005E099  # its burble switch
 TIMING = 0x4005E100  # and its 24-byte burble timing table, factor 2
 
@@ -274,7 +274,7 @@ class Bm3WorkerTest:
 class Bm3LibraryTest:
     worker = None  # test-bm3 from the build
 
-    def test_every_check_of_test_bm3_c_passes(self):
+    def test_every_check_of_test_bm3_passes(self):
         result = subprocess.run(self.worker, capture_output=True, text=True, timeout=60)
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stderr)
         self.assertEqual(result.stdout,

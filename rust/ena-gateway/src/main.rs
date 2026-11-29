@@ -1,5 +1,5 @@
 //! ena-gateway: finds the diagnostic gateway from the head unit and checks the route to it, for setup.sh. A port of
-//! src/collector.c's GATEWAY_TOOL that prints the same lines and exits the same way.
+//! the C tool it replaced that prints the same lines and exits the same way.
 //!   ena-gateway discover [--dev NAME | --to IPv4] [--port 6811] [--wait MS]
 //!     HSFZ vehicle identification on every IPv4 network of the head unit's car-side Ethernet (vbr0, or --dev). Prints
 //!     each responder from those networks that calls itself the gateway (DIAGADR10), one per line. Exit 0 if one

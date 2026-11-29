@@ -1,11 +1,9 @@
+/* The apps' side of BoostDeck's frame (src/gauge_core.c), which the plugins use. */
 #include "gauge_core.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-static void check(unsigned did, const unsigned char *p, size_t len, double expected) {
-    double x=0; assert(bd_decode_did(did,p,len,&x)); assert(fabs(x-expected)<.00001);
-}
 static int parse_field(unsigned field, const char *replacement, bd_frame *out) {
     const char *tokens[]={"NBG2","1","0","31","1","18","0","14.7","0","-5","0","40","0","90","0"};
     char packet[BD_MAX_PACKET];
@@ -52,52 +50,29 @@ static void test_parser_boundaries(void) {
       assert(!bd_parse(embedded_nul,sizeof embedded_nul-1,&out)); }
 }
 int main(void) {
-    /* Actual payload examples in OBDb's 2016 3-Series captures (CC BY-SA 4.0). */
-    const unsigned char baro[]={0x63,0xca}, pressure[]={0x31,0xe5}, timing[]={0,0x4e};
-    const unsigned char iat[]={0x82}, lambda[]={0x10,0x4e}, trans[]={0,0x8e};
-    const unsigned char negative_timing[]={0xff,0xce}, invalid[]={0xff,0xff};
-    double x;
-    bd_frame f, g;
+    /* A frame as rust/boostdeck-collector sends it (rust/ena-diag/src/gauge.rs). */
+    const char sent[]="NBG3 123 0 31 1234567890123 18.250000 0 14.700000 0 -5.000000 0 49.500000 0 94.000000 0"
+                      " 0.000000 0 0.000000 0 0.000000 0\n";
+    bd_frame g;
     char packet[BD_MAX_PACKET];
-    int n;
-    check(0x4201,baro,2,99.7890625); check(0x4205,pressure,2,99.7890625);
-    check(0x4a49,timing,2,7.8); check(0x4a49,negative_timing,2,-5);
-    { const unsigned char near_zero[]={0xff,0xfe}, signed_min[]={0x80,0};
-      check(0x4a49,near_zero,2,-.2);
-      assert(!bd_decode_did(0x4a49,invalid,2,&x));
-      assert(!bd_decode_did(0x4a49,signed_min,2,&x)); }
-    check(0x580f,iat,1,49.5); check(0x5889,lambda,2,4174*16.0/65535);
-    check(0xda12,trans,2,94);
-    assert(!bd_decode_did(0x4205,baro,1,&x)); assert(!bd_decode_did(0xda12,invalid,2,&x));
-    assert(!bd_decode_did(0x5889,invalid,2,&x)); assert(!bd_decode_did(0xffff,baro,2,&x));
-    { const unsigned dids[]={0x4201,0x4205,0x5889,0x4a49,0x580f,0xda12};
-      const unsigned char *payloads[]={baro,pressure,lambda,timing,iat,trans};
-      unsigned i;
-      for (i=0;i<sizeof dids / sizeof dids[0];++i) {
-          unsigned char extra[3]={0,0,0xaa};
-          size_t width=dids[i]==0x580f ? 1u : 2u;
-          memcpy(extra,payloads[i],width);
-          x=123;
-          assert(!bd_decode_did(dids[i],payloads[i],width-1,&x) && x==123);
-          assert(!bd_decode_did(dids[i],extra,width+1,&x) && x==123);
-      } }
+    size_t n=sizeof sent-1;
     test_parser_boundaries();
-    memset(&f,0,sizeof f); f.seq=123; f.valid=31; f.sent_ms=1234567890123ULL;
-    f.value[0]=18.25; f.value[1]=14.7;
-    f.value[2]=-5; f.value[3]=49.5; f.value[4]=94;
-    n=bd_encode(&f,packet,sizeof packet); assert(n>0); assert(bd_parse(packet,(size_t)n,&g));
+    memset(packet,' ',sizeof packet);
+    memcpy(packet,sent,n);
+    assert(bd_parse(packet,n,&g));
     assert(g.seq==123 && g.valid==31 && fabs(g.value[0]-18.25)<.0001);
     assert(g.sent_ms==1234567890123ULL);
     assert(bd_is_fresh(&g,0,2499)); assert(!bd_is_fresh(&g,0,2500));
+    assert(bd_is_fresh(&g,BD_IAT,3499)); assert(!bd_is_fresh(&g,BD_IAT,3500));
     g.age_ms[0]=2000; assert(bd_is_fresh(&g,0,499)); assert(!bd_is_fresh(&g,0,500));
     g.valid=0; assert(!bd_is_fresh(&g,0,0)); assert(!bd_is_fresh(&g,9,0));
     assert(!bd_parse("NBG2",4,&g)); assert(!bd_parse(packet,BD_MAX_PACKET,&g));
     { const char *bad="NBG2 1 0 31 1 nan 0 14 0 0 0 40 0 90 0";
       assert(!bd_parse(bad,strlen(bad),&g)); }
-    packet[n-1]='x'; assert(!bd_parse(packet,(size_t)n,&g));
+    packet[n-1]='x'; assert(!bd_parse(packet,n,&g));
     assert(fabs(bd_display_value(BD_BOOST,14.5037738,1)-1)<.0001);
     assert(fabs(bd_display_value(BD_IAT,100,0)-212)<.0001);
-    assert(bd_bar(BD_BOOST,0)==0 && bd_bar(BD_BOOST,-100)==0 && bd_bar(BD_BOOST,999)==1000);
-    puts("Core: recorded signal payloads, signed timing, sentinels, wire format and stale data passed.");
+    assert(fabs(bd_display_value(BD_OIL,1,0)-14.5037738)<.0001);
+    puts("Core: the frame parser, its limits, stale data and display units passed.");
     return 0;
 }

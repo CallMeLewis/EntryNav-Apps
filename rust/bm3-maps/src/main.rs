@@ -1,5 +1,5 @@
-//! bm3-maps: bootmod3 CustomROM controls for the Bootmod3 Suite app (src/bm3_maps.cpp). A port of src/collector.c's
-//! BM3_MAPS_ONLY worker that sends the same requests in the same order, prints the same line and exits the same way.
+//! bm3-maps: bootmod3 CustomROM controls for the Bootmod3 Suite app (src/bm3_maps.cpp). A port of the C worker it
+//! replaced that sends the same requests in the same order, prints the same line and exits the same way.
 //!   bm3-maps --host IPv4 --status       identifies the ROM and reads the active slot; writes no memory
 //!   bm3-maps --host IPv4 --map 1..4     identifies the ROM, writes the slot and reads it back
 //!   bm3-maps --host IPv4 --sound 0|1    Active Sound off or on

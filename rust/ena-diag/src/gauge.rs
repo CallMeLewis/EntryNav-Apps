@@ -1,7 +1,7 @@
-//! The gauge workers' side of src/gauge_core.c and src/drive_frame.h: what each of BoostDeck's readings means
-//! (decode_did), the text frame the BoostDeck collector sends the app on UDP 42860 (encode), the binary frame
-//! ShiftDeck's worker sends on UDP 42863 (DriveFrame), and the socket both send from. The apps' side (bd_parse,
-//! bd_is_fresh, the display units and bars) stays in the C++ plugins.
+//! The gauge workers' side of the frames the apps read: what each of BoostDeck's readings means (decode_did), the
+//! text frame the BoostDeck collector sends the app on UDP 42860 (encode), the binary frame ShiftDeck's worker sends
+//! on UDP 42863 (DriveFrame), and the socket both send from. The apps' side (bd_parse, bd_is_fresh and the display
+//! units in src/gauge_core.c, and src/drive_frame.h) is in the C++ plugins.
 
 use crate::sys;
 use std::net::Ipv4Addr;
@@ -82,7 +82,7 @@ pub struct Frame {
     pub age_ms: [u32; COUNT],
 }
 
-/// The frame as the app reads it (bd_encode): "NBG3 seq demo valid sent_ms", then each value and its age, and a
+/// The frame as the app reads it (bd_parse): "NBG3 seq demo valid sent_ms", then each value and its age, and a
 /// newline. None when it wouldn't fit in MAX_PACKET with C's NUL.
 pub fn encode(f: &Frame) -> Option<Vec<u8>> {
     let mut text = format!("NBG3 {} {} {} {}", f.seq, f.demo, f.valid, f.sent_ms);
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn a_frame_too_long_for_the_packet_is_refused() {
-        // bd_encode takes up to 510 characters before the newline: with it and C's NUL, 512.
+        // Up to 510 characters before the newline: with it and C's NUL, 512, the most bd_parse reads.
         let mut f = Frame::default();
         f.value[0] = 1e200;
         f.value[1] = 1e200;

@@ -1,18 +1,12 @@
 r"""What the equivalence tests (tests/test_worker_equivalence.py, tests/test_gauge_equivalence.py) compare each build
-with: the C build, run live while it exists, or what the C build did, recorded in tests/fixtures/<worker>.json by
-tests/record_fixtures.py. The fixtures keep the Rust checked against the C's behaviour once the C is gone.
+with: what the C workers did in every scenario, recorded under QEMU in tests/fixtures/<worker>.json before the C was
+deleted. They keep the Rust workers checked against the C's behaviour. Every build in ENA_WORKERS that has the worker
+is compared with them.
 
-ENA_REFERENCE chooses:
-    live       the first build in ENA_WORKERS (the C), run through each scenario. Where a fixture has the scenario,
-               the live C must also still match it, so a fixture that no longer says what the C does is noticed.
-    fixtures   the recorded results. Every build that has the worker is compared with them, the C included.
-    (unset)    live when the first build has the worker, the fixtures when it doesn't.
-
-    ENA_REFERENCE=fixtures ENA_WORKERS=c=build-arm,rust=build/rust python3 tests/test_worker_equivalence.py
+    ENA_WORKERS=rust=build/rust ENA_WORKER_RUNNER="qemu-arm -L /sysroot ..." python3 tests/test_worker_equivalence.py
 """
 
 import json
-import os
 import re
 from pathlib import Path
 
@@ -65,16 +59,6 @@ def revived(data):
     return json.loads(json.dumps(data), object_hook=_decode)
 
 
-def mode(worker):
-    chosen = os.environ.get("ENA_REFERENCE", "")
-    if chosen not in ("", "live", "fixtures"):
-        raise SystemExit(f"ENA_REFERENCE: {chosen!r} is neither live nor fixtures")
-    if chosen:
-        return chosen
-    _, folder = builds()[0]
-    return "live" if (folder / worker).is_file() else "fixtures"
-
-
 def fixture_path(worker):
     return FIXTURES / f"{worker}.json"
 
@@ -96,8 +80,8 @@ def recorded(worker, name):
 
 
 def uncovered(worker, scenarios):
-    """(scenarios with no recorded result, recorded results with no scenario), each sorted. Both must be empty: in
-    fixtures mode a scenario with no recording would check nothing."""
+    """(scenarios with no recorded result, recorded results with no scenario), each sorted. Both must be empty: a
+    scenario with no recording would check nothing."""
     names, kept = set(scenarios), set(_scenarios(worker))
     return sorted(names - kept), sorted(kept - names)
 

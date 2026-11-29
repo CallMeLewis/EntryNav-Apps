@@ -4,9 +4,10 @@ setup.sh), then tests/test_flare_drive.py (the scripts Flare Drive sends).
 
     python3 tools/package_release.py && python3 tests/run_setup.py [--dist DIR] [test_setup|test_flare_drive] [TestCase.test_name ...]
 
---dist tests the archives in another folder of the repository than dist, such as the ones with the Rust workers:
+--dist tests the archives in another folder of the repository than dist, such as dist/dev, where
+tools/publish_release.py publish-dev packages them:
 
-    python3 tools/package_release.py --workers rust dist/rust && python3 tests/run_setup.py --dist dist/rust
+    python3 tests/run_setup.py --dist dist/dev
 
 The tests run in the disposable aa-entrynav-qemu:local container, started with --privileged so that they can mount
 and chroot, with the copy of the car's system from the Docker volume entrynav2-rootfs (HU_ROOTFS to use another).

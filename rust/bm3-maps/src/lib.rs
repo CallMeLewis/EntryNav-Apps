@@ -1,4 +1,4 @@
-//! bootmod3 CustomROM map slots on the DME, a port of src/bm3.c and src/bm3.h, themselves from cauliflowermossgrape's
+//! bootmod3 CustomROM map slots on the DME, ported from the C worker it replaced, itself from cauliflowermossgrape's
 //! bm3_protocol.js (MIT, third-party/cauliflowermossgrape-LICENSE), itself from BM3 Live by ezl0l. This project is
 //! independent of and unaffiliated with bootmod3.
 //!
@@ -229,38 +229,6 @@ pub fn slot_reply(reply: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// profiles.rs and src/bm3_profiles.h come from the same run of tools/make_bm3_profiles.py: the same rows.
-    #[test]
-    fn the_rust_table_is_the_c_table() {
-        let header = include_str!("../../../src/bm3_profiles.h");
-        let rows: Vec<String> = header
-            .lines()
-            .filter(|l| l.starts_with("    {\""))
-            .map(str::to_string)
-            .collect();
-        let ours: Vec<String> = PROFILES
-            .iter()
-            .map(|p| {
-                format!(
-                    "    {{\"{}\", 0x{:08X}, 0x{:08X}, 0x{:08X}, {}, 0x{:02X}}},",
-                    p.rom, p.map_address, p.burble_address, p.timing_address, p.factor, p.write_service
-                )
-            })
-            .collect();
-        assert_eq!(ours, rows);
-        let commit = |text: &str| {
-            text.lines()
-                .nth(1)
-                .and_then(|l| l.split_whitespace().nth(2))
-                .map(str::to_string)
-        };
-        assert_eq!(
-            commit(include_str!("profiles.rs")),
-            commit(header),
-            "the same upstream commit"
-        );
-    }
 
     #[test]
     fn requests_as_the_c_builds_them() {

@@ -3,7 +3,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -12,57 +11,6 @@ uint64_t bd_mono_ms(void) {
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t)) return 0;
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
-}
-
-/* Payload bytes only, after the 62 DID prefix. Formula provenance: SIGNALS.md.
-   This car answered these DIDs; calibration/meaning still requires validation. */
-int bd_decode_did(unsigned did, const unsigned char *p, size_t n, double *out) {
-    unsigned r;
-    double x, lo, hi;
-    if (!p || !out || n != (did == 0x580f ? 1u : 2u)) return 0;
-    r = did == 0x580f ? p[0] : ((unsigned)p[0] << 8) | p[1];
-    switch (did) {
-    case 0x4201: x = r / 256.0; lo = 40; hi = 115; break; /* ambient kPa */
-    case 0x4205: x = r / 128.0; lo = 20; hi = 450; break; /* absolute kPa */
-    case 0x5889: x = r * 16.0 / 65535.0; lo = .5; hi = 2; break; /* lambda */
-    case 0x4a49:
-        /* This car returned FFFF. It can represent signed -0.1 or an unavailable
-           value: do not display a precise number until independently validated.
-           Other signed negatives remain valid, including FFFE (-0.2). */
-        if (r == 65535) return 0;
-        x = (r & 0x8000 ? (int)r - 65536 : (int)r) / 10.0;
-        lo = -64; hi = 64; break;
-    case 0x580f: if (r == 255) return 0; x = r * .75 - 48; lo = -48; hi = 143.25; break;
-    case 0xda12: x = (double)r - 48; lo = -48; hi = 180; break;
-    case 0x56d7: if (r == 65535) return 0; x = r / 50.0; lo = 0; hi = 500; break; /* rail bar */
-    case 0x586f: if (r == 65535) return 0; x = r / 1000.0; lo = 0; hi = 20; break; /* oil bar */
-    case 0x4300: if (r == 65535) return 0; x = r / 10.0 - 273.15; lo = -48; hi = 150; break;
-    default: return 0;
-    }
-    if (!isfinite(x) || x < lo || x > hi) return 0;
-    *out = x;
-    return 1;
-}
-
-int bd_encode(const bd_frame *f, char *out, size_t len) {
-    int n;
-    size_t used;
-    unsigned i;
-    if (!f || !out || !len) return -1;
-    n = snprintf(out, len, "NBG3 %lu %u %u %llu",
-                 (unsigned long)f->seq, f->demo, f->valid,
-                 (unsigned long long)f->sent_ms);
-    if (n < 0 || (size_t)n >= len) return -1;
-    used = (size_t)n;
-    for (i = 0; i < BD_COUNT; ++i) {
-        n = snprintf(out+used, len-used, " %.6f %u", f->value[i], f->age_ms[i]);
-        if (n < 0 || (size_t)n >= len-used) return -1;
-        used += (size_t)n;
-    }
-    if (len-used < 2) return -1;
-    out[used++] = '\n';
-    out[used] = 0;
-    return (int)used;
 }
 
 static int unsigned_field(char **cursor, uint64_t max, uint64_t *out) {
@@ -128,20 +76,4 @@ double bd_display_value(unsigned i, double x, int metric) {
     if ((i == BD_IAT || i == BD_TRANS || i == BD_COOLANT) && !metric) return x * 1.8 + 32;
     if ((i == BD_RAIL || i == BD_OIL) && !metric) return x * 14.5037738;
     return x;
-}
-const char *bd_unit(unsigned i, int metric) {
-    if (i == BD_BOOST || i == BD_RAIL || i == BD_OIL) return metric ? "bar" : "psi";
-    if (i == BD_AFR) return "AFR (gas eq.)";
-    if (i == BD_TIMING) return "deg BTDC (cyl 1)";
-    return metric ? "C" : "F";
-}
-int bd_bar(unsigned i, double x) {
-    static const double lo[BD_COUNT] = {0, 7, -30, -20, -20, 0, 0, -20};
-    static const double hi[BD_COUNT] = {45, 25, 50, 100, 160, 300, 8, 130};
-    double y;
-    if (i >= BD_COUNT || !isfinite(x)) return 0;
-    y = (x - lo[i]) * 1000 / (hi[i] - lo[i]);
-    if (y < 0) y = 0;
-    if (y > 1000) y = 1000;
-    return (int)(y + .5);
 }

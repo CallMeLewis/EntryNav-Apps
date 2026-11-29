@@ -32,9 +32,8 @@ Use an ECU-matched diagnostic definition or capture the request from a trusted l
 ## 3. Make the smallest decoder change
 
 - Keep the existing profile usable. If a new ECU uses a different layout or scaling, add a distinct profile gated by verified ECU identification. Avoid choosing a formula solely because its result falls inside the display range.
-- Update the request and ECU address in `src/collector.c`, and the reply checks and conversion in `src/gauge_core.c`. Keep invalid or stale readings blank.
-- While the C workers remain, make the same change in their Rust ports, which will replace them: the request and ECU address in `rust/boostdeck-collector/src/main.rs` (ShiftDeck's in `rust/shift-deck/src/main.rs`), and the reply checks and conversion in `rust/ena-diag/src/gauge.rs`. `tests/run_rust.py` checks that both builds still behave the same.
-- Add a captured, de-identified positive fixture and a negative or invalid-length fixture in `tests/`. Run `make test`.
+- Update the request and ECU address in `rust/boostdeck-collector/src/main.rs` (ShiftDeck's in `rust/shift-deck/src/main.rs`), and the reply checks and conversion in `rust/ena-diag/src/gauge.rs`. Keep invalid or stale readings blank.
+- Add a captured, de-identified positive case and a negative or invalid-length case to the unit tests in `rust/ena-diag/src/gauge.rs` and the worker tests in `tests/`. Run `cargo test` in `rust/` and `make test-workers`, then `python3 tests/run_rust.py`. The equivalence tests compare the workers with what the C workers did, recorded in `tests/fixtures`. If the change alters what a scenario sends or reads, edit that scenario's result in the fixture to the new behaviour, and say why in the commit message.
 - Change the layout only when needed. Use `tools/make_bars.py` or `make_drive_apps.py`, regenerate assets, and keep model IDs, image IDs, worker formats, and connector IDs consistent.
 - Build and install as the [README](../README.md#building-it-yourself) describes. While parked, compare the display with a trusted tool on the same car. Check the blank or stale state with diagnostics unavailable. Record the tested ECU and firmware separately from supported but untested combinations.
 

@@ -1,5 +1,5 @@
-//! Finding the diagnostic gateway on the head unit's car-side Ethernet (find_gateways, save_gateway and the
-//! gateway_search functions of src/collector.c), and which addresses it can have (gateway_address_ok of
+//! Finding the diagnostic gateway on the head unit's car-side Ethernet, as the C workers' find_gateways, save_gateway
+//! and gateway_search functions did, and which addresses it can have (gateway_address_ok of
 //! src/diagnostic_lease.h).
 //!
 //! HSFZ vehicle identification: 00 00 00 00 00 11 to UDP 6811 on the broadcast address of every IPv4 network of the

@@ -1,5 +1,7 @@
 #ifndef BOOSTDECK_CORE_H
 #define BOOSTDECK_CORE_H
+/* The apps' side of BoostDeck's frame: reading it, how fresh each reading is, and its display units. The worker that
+   sends it is rust/boostdeck-collector, with the frame format in rust/ena-diag/src/gauge.rs. */
 #include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus
@@ -16,13 +18,9 @@ typedef struct {
     unsigned age_ms[BD_COUNT];
 } bd_frame;
 uint64_t bd_mono_ms(void);
-int bd_decode_did(unsigned did, const unsigned char *data, size_t len, double *out);
-int bd_encode(const bd_frame *f, char *out, size_t len);
 int bd_parse(const char *data, size_t len, bd_frame *out);
 int bd_is_fresh(const bd_frame *f, unsigned i, uint64_t elapsed_ms);
 double bd_display_value(unsigned i, double value, int metric);
-int bd_bar(unsigned i, double value); /* normalized 0..1000, independent of units */
-const char *bd_unit(unsigned i, int metric);
 #ifdef __cplusplus
 }
 #endif

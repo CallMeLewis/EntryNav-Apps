@@ -27,8 +27,7 @@ class AppPathsTests(unittest.TestCase):
             self.assertTrue(tracked(path), f"APP_PATHS names {path}, which has no committed files")
 
     def test_the_tag_check_covers_what_the_archives_are_built_from(self):
-        # The Rust workers (package_release.py --workers rust), and the generators of the image archives, which
-        # aren't committed.
+        # The workers (rust/), and the generators of the image archives, which aren't committed.
         built_from = tracked("rust", "tools/make_bars.py", "tools/make_drive_apps.py", "tools/shift_art.py",
                              "src", "plugin", "install", "sdk", "tools/package_release.py")
         self.assertIn("rust/Cargo.lock", built_from)

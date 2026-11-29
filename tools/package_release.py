@@ -2,8 +2,8 @@
 """Build one release archive per plugin, which Flare Drive and setup.sh install on their own:
 dist/<id>-<version>-armhf.tar for boostdeck, shiftdeck, bm3-maps, mhd-maps and engine-codes.
 
-Build the ARM programs and the screens first (bash toolchain/tc.sh make arm, make assets). Each archive holds one
-folder, <id>-<version>/, laid out like the head unit:
+Build the apps' libraries, the workers and the screens first (bash toolchain/tc.sh make arm, make rust, make
+assets). Each archive holds one folder, <id>-<version>/, laid out like the head unit:
 
     setup.sh VERSION plugin.json MD5SUMS frameworks.md5
     opt/hmi/data/ro/Plugins/<App>/        the app, its screens, images and worker, ena-gateway, and setup.sh,
@@ -14,19 +14,16 @@ setup.sh and the rule file are install/setup.sh and install/firewall.rules with 
 covers every other file (setup.sh check verifies it on the car, which has no sha256sum). The archives are
 reproducible: fixed owner, modes and dates, sorted entries, USTAR as Flare Drive's contract asks.
 
-    python3 tools/package_release.py [--workers c|rust] [OUT] [ID ...]
+    python3 tools/package_release.py [--version VERSION] [OUT] [ID ...]
 
---workers chooses the worker and ena-gateway each archive holds: rust, the default, takes build/rust's static ports
-(make rust), which must pass tests/run_rust.py first; c takes build-arm's (bash toolchain/tc.sh make arm). Without
---workers, ENA_RELEASE_WORKERS chooses, so tools/check.py and tools/publish_release.py follow it too. The app's library
-comes from build-arm either way. Give c archives their own OUT, such as dist/c, so the two never mix.
+Each archive's worker and ena-gateway come from build/rust, static ARM programs that must pass tests/run_rust.py
+first, and the app's library from build-arm.
 """
 
 import argparse
 import hashlib
 import io
 import json
-import os
 import re
 import struct
 import subprocess
@@ -39,7 +36,6 @@ RUST = ROOT / "build" / "rust"
 PLUGIN = ROOT / "plugin"
 VERSION = re.compile(r"^\d+\.\d+\.\d+(-(beta|test)\.\d+)?$")
 ELF_ARM = b"\x7fELF\x01\x01\x01"
-WORKER_BUILDS = ("c", "rust")
 
 
 class Plugin:
@@ -91,11 +87,6 @@ def static_arm(path: Path) -> bytes:
     return data
 
 
-def program(name: str, workers: str) -> bytes:
-    """A worker or ena-gateway from the build --workers chose."""
-    return static_arm(RUST / name) if workers == "rust" else arm(ARM / name)
-
-
 def unix_text(path: Path) -> bytes:
     data = read(path)
     if b"\r\n" in data:
@@ -116,7 +107,7 @@ def filled(path: Path, plugin: Plugin) -> bytes:
     return text.encode()
 
 
-def release_files(plugin: Plugin, version, workers="rust"):
+def release_files(plugin: Plugin, version):
     """archive path inside the top folder -> (bytes, mode)."""
     files = {}
     description = {
@@ -139,8 +130,8 @@ def release_files(plugin: Plugin, version, workers="rust"):
     for name, entry in meta.items():
         files[f"{base}/{name}"] = entry
     files[f"{base}/lib{plugin.app}.so"] = (arm(ARM / f"lib{plugin.app}.so"), 0o644)
-    files[f"{base}/{plugin.worker}"] = (program(plugin.worker, workers), 0o755)
-    files[f"{base}/ena-gateway"] = (program("ena-gateway", workers), 0o755)
+    files[f"{base}/{plugin.worker}"] = (static_arm(RUST / plugin.worker), 0o755)
+    files[f"{base}/ena-gateway"] = (static_arm(RUST / "ena-gateway"), 0o755)
     for suffix in (".manifest", ".xml"):
         files[f"{base}/{plugin.app}{suffix}"] = (unix_text(PLUGIN / f"{plugin.app}{suffix}"), 0o644)
     files[f"{base}/{plugin.app}_ALL_Images.zip"] = (read(PLUGIN / f"{plugin.app}_ALL_Images.zip"), 0o644)
@@ -158,8 +149,8 @@ def source_epoch():
         return 0
 
 
-def build(plugin: Plugin, version, out: Path, epoch, workers="rust") -> Path:
-    files = release_files(plugin, version, workers)
+def build(plugin: Plugin, version, out: Path, epoch) -> Path:
+    files = release_files(plugin, version)
     top = f"{plugin.id}-{version}"
     folders = set()
     for name in files:
@@ -183,14 +174,10 @@ def build(plugin: Plugin, version, out: Path, epoch, workers="rust") -> Path:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--workers", choices=WORKER_BUILDS, default=os.environ.get("ENA_RELEASE_WORKERS") or "rust",
-                        help="the build of the workers and ena-gateway: rust (build/rust) or c (build-arm)")
     parser.add_argument("--version", help="override VERSION (for dev catalog test archives)")
     parser.add_argument("out", nargs="?", type=Path, default=ROOT / "dist")
     parser.add_argument("ids", nargs="*")
     options = parser.parse_args(argv)
-    if options.workers not in WORKER_BUILDS:
-        fail(f"ENA_RELEASE_WORKERS {options.workers!r} is neither c nor rust")
     wanted = set(options.ids)
     unknown = wanted - {p.id for p in PLUGINS}
     if unknown:
@@ -199,11 +186,10 @@ def main(argv=None):
     if not VERSION.match(version):
         fail(f"VERSION {version!r} is not X.Y.Z, X.Y.Z-beta.N or X.Y.Z-test.N")
     epoch = source_epoch()
-    print(f"Workers: {'the Rust ports, from build/rust' if options.workers == 'rust' else 'the C ones, from build-arm'}")
     for plugin in PLUGINS:
         if wanted and plugin.id not in wanted:
             continue
-        archive = build(plugin, version, options.out, epoch, options.workers)
+        archive = build(plugin, version, options.out, epoch)
         data = archive.read_bytes()
         print(f"{archive}  {len(data)} bytes  sha256 {hashlib.sha256(data).hexdigest()}")
 

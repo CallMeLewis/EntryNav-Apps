@@ -1,18 +1,19 @@
 # EntryNav-Apps: BoostDeck, ShiftDeck, Bootmod3 Suite, MHD+ Suite and Engine Fault Codes for the EntryNav2 (ARMv7
 # hard-float Linux, glibc 2.15).
 #
-#   make test        host tests: the decoders, the workers against a simulated gateway, and how
-#                    tools/publish_release.py retries and checks the tag (cc, python3 with cryptography)
+#   make test        host tests: the apps' frame parser, the signal probe, and how tools/publish_release.py retries
+#                    and checks the tag (cc, python3 with cryptography)
+#   make test-workers
+#                    the Rust workers built for this PC, each against a simulated gateway (Linux, cargo, python3)
 #   make assets      the screens' XML and image archives (python3 with Pillow)
 #   bash toolchain/tc.sh make arm
-#                    the ARM plugins, workers and test programs, in the build image against the copy of the car
+#                    the ARM plugins and their test programs, in the build image against the copy of the car
 #   bash toolchain/qemu.sh python3 tests/run_arm.py
 #                    the ARM checks: each plugin loaded with the car's own HMI libraries under QEMU, and its
 #                    vtable compared slot by slot with the car's bmw::PluginApp
-#   make rust        the Rust ports of the six workers (ena-gateway, engine-codes, boostdeck-collector, shift-deck,
-#                    bm3-maps and mhd-maps) for the head unit, static, in build/rust, with ena-capture for the car
-#                    trial and test-bm3. python3 tests/run_rust.py checks them against the C under QEMU, and
-#                    tools/package_release.py --workers rust packages them
+#   make rust        the six workers (ena-gateway, engine-codes, boostdeck-collector, shift-deck, bm3-maps and
+#                    mhd-maps) for the head unit, static, in build/rust, with test-bm3. python3 tests/run_rust.py
+#                    checks them under QEMU, and tools/package_release.py packages them
 #   make clean       every build output
 
 CC ?= cc
@@ -21,9 +22,8 @@ PYTHON ?= python3
 SHELLCHECK ?= shellcheck
 CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Werror
 CORE = src/gauge_core.c
-HEADERS = src/gauge_core.h src/drive_frame.h src/diagnostic_lease.h
-BM3 = src/bm3.c src/bm3.h src/bm3_profiles.h
-.PHONY: assets check syntax lint generated test arm rust clean
+HEADERS = src/gauge_core.h
+.PHONY: assets check syntax lint generated test test-workers arm rust clean
 
 assets:
 	$(PYTHON) tools/make_bars.py
@@ -49,40 +49,11 @@ generated: assets
 build:
 	mkdir -p build
 
-build/boostdeck-collector: src/collector.c $(CORE) $(HEADERS) | build
-	$(CC) $(CFLAGS) -Isrc $(filter %.c,$^) -lm -o $@
-
-build/shift-deck: src/collector.c $(CORE) $(HEADERS) | build
-	$(CC) $(CFLAGS) -Isrc -DSHIFT_DECK_ONLY $(filter %.c,$^) -lm -o $@
-
-build/bm3-maps: src/collector.c $(CORE) $(HEADERS) $(BM3) src/paths.h | build
-	$(CC) $(CFLAGS) -Isrc -DBM3_MAPS_ONLY $(filter %.c,$^) -lm -o $@
-
-build/mhd-maps: src/collector.c $(CORE) $(HEADERS) src/paths.h | build
-	$(CC) $(CFLAGS) -Isrc -DMHD_MAPS_ONLY $(filter %.c,$^) -lm -o $@
-
-build/ena-gateway: src/collector.c $(CORE) $(HEADERS) | build
-	$(CC) $(CFLAGS) -Isrc -DGATEWAY_TOOL $(filter %.c,$^) -lm -o $@
-
-build/engine-codes: src/collector.c $(CORE) $(HEADERS) src/paths.h | build
-	$(CC) $(CFLAGS) -Isrc -DENGINE_CODES_ONLY $(filter %.c,$^) -lm -o $@
-
 build/test-core: tests/native/test_core.c $(CORE) $(HEADERS) | build
 	$(CC) $(CFLAGS) -Isrc $(filter %.c,$^) -lm -o $@
 
-build/test-bm3: tests/native/test_bm3.c $(BM3) | build
-	$(CC) $(CFLAGS) -Isrc $(filter %.c,$^) -o $@
-
-test: build/boostdeck-collector build/shift-deck build/bm3-maps build/mhd-maps build/ena-gateway build/engine-codes \
-      build/test-core build/test-bm3
+test: build/test-core
 	./build/test-core
-	./build/test-bm3
-	$(PYTHON) -B tests/test_boostdeck_worker.py
-	$(PYTHON) -B tests/test_shiftdeck_worker.py
-	$(PYTHON) -B tests/test_bm3_worker.py
-	$(PYTHON) -B tests/test_mhd_worker.py
-	$(PYTHON) -B tests/test_engine_codes.py
-	$(PYTHON) -B tests/test_gateway_tool.py
 	$(PYTHON) -B tests/test_probe_signals.py
 	$(PYTHON) -B tests/test_publish_release.py
 
@@ -118,29 +89,13 @@ build-arm/libMhdMaps.so: src/mhd_maps.cpp src/*.h sdk/bmw_list.h | build-arm
 build-arm/libEngineCodes.so: src/engine_codes.cpp src/*.h sdk/bmw_list.h | build-arm
 	$(ARM_CXX) $(ARM_CXXFLAGS) -Isrc -Isdk src/engine_codes.cpp -o $@ -Wl,-soname,libEngineCodes.so $(PLUGIN_LINK)
 
-build-arm/boostdeck-collector: src/collector.c $(CORE) $(HEADERS) | build-arm
-	$(ARM_CC) $(ARM_CFLAGS) -Isrc src/collector.c $(CORE) -o $@ $(LIBDIRS) -lm -lrt
-build-arm/shift-deck: src/collector.c $(CORE) $(HEADERS) | build-arm
-	$(ARM_CC) $(ARM_CFLAGS) -Isrc -DSHIFT_DECK_ONLY src/collector.c $(CORE) -o $@ $(LIBDIRS) -lm -lrt
-build-arm/bm3-maps: src/collector.c $(CORE) $(HEADERS) $(BM3) src/paths.h | build-arm
-	$(ARM_CC) $(ARM_CFLAGS) -Isrc -DBM3_MAPS_ONLY src/collector.c src/bm3.c $(CORE) -o $@ $(LIBDIRS) -lm -lrt
-build-arm/mhd-maps: src/collector.c $(CORE) $(HEADERS) src/paths.h | build-arm
-	$(ARM_CC) $(ARM_CFLAGS) -Isrc -DMHD_MAPS_ONLY src/collector.c $(CORE) -o $@ $(LIBDIRS) -lm -lrt
-build-arm/ena-gateway: src/collector.c $(CORE) $(HEADERS) | build-arm
-	$(ARM_CC) $(ARM_CFLAGS) -Isrc -DGATEWAY_TOOL src/collector.c $(CORE) -o $@ $(LIBDIRS) -lm -lrt
-build-arm/engine-codes: src/collector.c $(CORE) $(HEADERS) src/paths.h | build-arm
-	$(ARM_CC) $(ARM_CFLAGS) -Isrc -DENGINE_CODES_ONLY src/collector.c $(CORE) -o $@ $(LIBDIRS) -lm -lrt
-
 build-arm/test-plugin-load: tests/native/test_plugin_load.cpp | build-arm
 	$(ARM_CXX) -O2 -Wall -Wextra -Werror $(ARCH) tests/native/test_plugin_load.cpp -o $@ $(LIBDIRS) -ldl
 build-arm/test-spawn: tests/native/test_spawn.cpp src/diagnostic_worker.h src/paths.h | build-arm
 	$(ARM_CXX) -O2 -Wall -Wextra -Werror $(ARCH) -Isrc tests/native/test_spawn.cpp -o $@ $(LIBDIRS)
-build-arm/test-bm3: tests/native/test_bm3.c $(BM3) | build-arm
-	$(ARM_CC) $(ARM_CFLAGS) -Isrc tests/native/test_bm3.c src/bm3.c -o $@ $(LIBDIRS)
 
 arm: build-arm/libBoostDeck.so build-arm/libShiftDeck.so build-arm/libBm3Maps.so build-arm/libMhdMaps.so \
-     build-arm/libEngineCodes.so build-arm/boostdeck-collector build-arm/shift-deck build-arm/bm3-maps build-arm/mhd-maps \
-     build-arm/ena-gateway build-arm/engine-codes build-arm/test-plugin-load build-arm/test-spawn build-arm/test-bm3
+     build-arm/libEngineCodes.so build-arm/test-plugin-load build-arm/test-spawn
 
 # ---- Rust (rust/, with the toolchain rust/rust-toolchain.toml pins) -----------------------------------------------------
 # Static ARMv7 hard-float binaries, linked by Rust's own rust-lld against the target's musl: no cross compiler, and
@@ -150,12 +105,21 @@ arm: build-arm/libBoostDeck.so build-arm/libShiftDeck.so build-arm/libBm3Maps.so
 CARGO ?= cargo
 RUST_TARGET = armv7-unknown-linux-musleabihf
 RUST_OUT = rust/target/$(RUST_TARGET)/release
-RUST_PROGRAMS = ena-gateway engine-codes boostdeck-collector shift-deck bm3-maps mhd-maps ena-capture test-bm3
+RUST_PROGRAMS = ena-gateway engine-codes boostdeck-collector shift-deck bm3-maps mhd-maps test-bm3
+# The worker tests, which run against any build (tests/support/workers.py). test_bm3_worker runs test-bm3 too.
+WORKER_TESTS = test_boostdeck_worker test_shiftdeck_worker test_bm3_worker test_mhd_worker test_engine_codes \
+               test_gateway_tool
 
 rust: | build
 	cd rust && $(CARGO) build --release --locked --target $(RUST_TARGET)
 	mkdir -p build/rust
 	cp $(addprefix $(RUST_OUT)/,$(RUST_PROGRAMS)) build/rust/
+
+# The same programs built for this PC, in rust/target/release, each worker against a simulated gateway. Linux only, as
+# the workers use Linux's system calls. tests/run_rust.py runs these tests on the head unit's build under QEMU.
+test-workers:
+	cd rust && $(CARGO) build --release --locked
+	for t in $(WORKER_TESTS); do ENA_WORKERS=rust=rust/target/release $(PYTHON) -B tests/$$t.py || exit 1; done
 
 clean:
 	rm -rf build build-arm rust/target
