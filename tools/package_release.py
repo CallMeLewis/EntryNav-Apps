@@ -16,10 +16,10 @@ reproducible: fixed owner, modes and dates, sorted entries, USTAR as Flare Drive
 
     python3 tools/package_release.py [--workers c|rust] [OUT] [ID ...]
 
---workers chooses the worker and ena-gateway each archive holds: c, the default, takes build-arm's (bash toolchain/tc.sh
-make arm); rust takes build/rust's static ports (make rust), which must pass tests/run_rust.py first. Without --workers,
-ENA_RELEASE_WORKERS chooses, so tools/check.py and tools/publish_release.py follow it too. The app's library comes from
-build-arm either way. Give rust archives their own OUT, such as dist/rust, so the two never mix.
+--workers chooses the worker and ena-gateway each archive holds: rust, the default, takes build/rust's static ports
+(make rust), which must pass tests/run_rust.py first; c takes build-arm's (bash toolchain/tc.sh make arm). Without
+--workers, ENA_RELEASE_WORKERS chooses, so tools/check.py and tools/publish_release.py follow it too. The app's library
+comes from build-arm either way. Give c archives their own OUT, such as dist/c, so the two never mix.
 """
 
 import argparse
@@ -116,7 +116,7 @@ def filled(path: Path, plugin: Plugin) -> bytes:
     return text.encode()
 
 
-def release_files(plugin: Plugin, version, workers="c"):
+def release_files(plugin: Plugin, version, workers="rust"):
     """archive path inside the top folder -> (bytes, mode)."""
     files = {}
     description = {
@@ -158,7 +158,7 @@ def source_epoch():
         return 0
 
 
-def build(plugin: Plugin, version, out: Path, epoch, workers="c") -> Path:
+def build(plugin: Plugin, version, out: Path, epoch, workers="rust") -> Path:
     files = release_files(plugin, version, workers)
     top = f"{plugin.id}-{version}"
     folders = set()
@@ -183,8 +183,8 @@ def build(plugin: Plugin, version, out: Path, epoch, workers="c") -> Path:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--workers", choices=WORKER_BUILDS, default=os.environ.get("ENA_RELEASE_WORKERS") or "c",
-                        help="the build of the workers and ena-gateway: c (build-arm) or rust (build/rust)")
+    parser.add_argument("--workers", choices=WORKER_BUILDS, default=os.environ.get("ENA_RELEASE_WORKERS") or "rust",
+                        help="the build of the workers and ena-gateway: rust (build/rust) or c (build-arm)")
     parser.add_argument("out", nargs="?", type=Path, default=ROOT / "dist")
     parser.add_argument("ids", nargs="*")
     options = parser.parse_args(argv)

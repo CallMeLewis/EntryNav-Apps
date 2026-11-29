@@ -11,8 +11,8 @@ of the car's system, so they run only here, on a developer's machine.
 4. The release archives (tools/package_release.py). The screens' image archives must be there (make assets).
 5. setup.sh and Flare Drive's scripts on a pretend head unit (tests/run_setup.py).
 
-With ENA_RELEASE_WORKERS=rust the archives hold the Rust workers from build/rust (make rust), and tests/run_rust.py
-checks them against the C first, after step 2.
+By default (ENA_RELEASE_WORKERS=rust) the archives hold the Rust workers from build/rust (make rust), and
+tests/run_rust.py checks them against the C first, after step 2. Set ENA_RELEASE_WORKERS=c to package the C workers.
 """
 
 import os
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKERS = os.environ.get("ENA_RELEASE_WORKERS") or "c"  # which workers tools/package_release.py packages
+WORKERS = os.environ.get("ENA_RELEASE_WORKERS") or "rust"  # which workers tools/package_release.py packages
 # The bash on PATH: on Windows a bare "bash" finds System32's WSL launcher before PATH, and WSL may have no Docker.
 BASH = shutil.which("bash") or "bash"
 

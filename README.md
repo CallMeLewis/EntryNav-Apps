@@ -234,8 +234,9 @@ when the slow readings come, within a tolerance.
 
 `tests/fixtures` holds what the C workers did in every scenario. Each comparison also checks the live C against that
 recording. Once `build-arm` has no C workers, the comparisons check the Rust ones against the recording instead, so
-the Rust stays checked after the C is deleted. Record the fixtures again only while the C exists, after adding or
-changing a scenario, on a computer that isn't busy: the gauge recordings include timing.
+the Rust stays checked after the C is deleted. Each worker's fixture must record every scenario and no other, or its
+comparison fails. Record the fixtures again only while the C exists, after adding or changing a scenario, on a
+computer that isn't busy: the gauge recordings include timing.
 
 #### Trying them in the car
 
@@ -293,6 +294,12 @@ like this:
 6 of 6 compared runs matched.
 Deleted /tmp/ena-rust.Ab3dE9 on the head unit
 ```
+
+On 29 November 2026 all 6 compared runs (`engine-codes`, `ena-gateway` check and discover, `bm3-maps --status`,
+`boostdeck-collector --session`, and `shift-deck`) matched the installed C workers on the car with the engine idling,
+using roughly a quarter of the C workers' peak memory. `tools/package_release.py` and `tools/check.py` now default to
+packaging the Rust workers (`--workers rust`); the C workers stay until a packaged Rust release has run in the car and
+`mhd-maps` has been tried on a car with MHD+ Suite.
 
 A fault code that changes state between the two runs makes the fault code lists differ, and revs that change a lot
 between the two gauge runs make the medians differ. Run the script again. If the difference stays, the port has a bug,

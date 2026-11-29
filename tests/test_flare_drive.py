@@ -1,12 +1,12 @@
 """Flare Drive's own scripts for BoostDeck, ShiftDeck, Bootmod3 Suite and Engine Fault Codes, run on a pretend EntryNav2
 (tests/support/headunit.py) as the app runs them.
 
-Flare Drive's `gradlew :core:test` writes the scripts it generates to core/build/head-unit-scripts/entrynav-apps
-(EntryNavAppsTest.writesTheScriptsForTheShellTests), for each app in the catalog built into Flare Drive. MHD+ Suite
-reaches Flare Drive only through the live catalog, so it has no scripts there and isn't tested here. tests/run_setup.py mounts that folder at /scripts when the
-flare-drive repository sits beside this one; this suite is skipped otherwise. Each script runs as the app sends it over
-SSH, `sh -c <script>`, with the car's own programs: the upload of the archive on the standard input, then the snapshot,
-status, the gateway and the removal. The install script's @MD5@ and @TOP@ are this release's.
+Flare Drive keeps the recorded scripts in tests/fixtures/head-unit-scripts/entrynav-apps for each app in the catalog
+built into Flare Drive. MHD+ Suite reaches Flare Drive only through the live catalog, so it has no scripts there and
+isn't tested here. tests/run_setup.py mounts that folder at /scripts when the flare-drive repository sits beside this
+one; this suite is skipped otherwise. Each script runs as the app sends it over SSH, `sh -c <script>`, with the car's
+own programs: the upload of the archive on the standard input, then the snapshot, status, the gateway and the removal.
+The install script's @MD5@ and @TOP@ are this release's.
 """
 
 import hashlib

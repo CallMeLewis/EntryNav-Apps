@@ -10,8 +10,8 @@ setup.sh), then tests/test_flare_drive.py (the scripts Flare Drive sends).
 
 The tests run in the disposable aa-entrynav-qemu:local container, started with --privileged so that they can mount
 and chroot, with the copy of the car's system from the Docker volume entrynav2-rootfs (HU_ROOTFS to use another).
-Flare Drive's scripts come from its core/build/head-unit-scripts/entrynav-apps, written by its `gradlew :core:test`, when
-the flare-drive repository sits beside this one; test_flare_drive is skipped without them.
+Flare Drive's scripts come from its tests/fixtures/head-unit-scripts/entrynav-apps when the flare-drive repository
+sits beside this one; test_flare_drive is skipped without them.
 """
 
 import os
@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = ("test_setup", "test_flare_drive")
-FLARE_DRIVE_SCRIPTS = ROOT.parent / "flare-drive" / "core" / "build" / "head-unit-scripts" / "entrynav-apps"
+FLARE_DRIVE_SCRIPTS = ROOT.parent / "flare-drive" / "tests" / "fixtures" / "head-unit-scripts" / "entrynav-apps"
 
 
 def main(args):
