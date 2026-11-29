@@ -33,7 +33,8 @@ from pathlib import Path
 
 from support import reference
 from test_boostdeck_worker import CAR_VALUES, VALUES, frame
-from test_worker_equivalence import CRASHED, LEASE_PORT, Lease, Responder, add_tests, identification, pairs, run
+from test_worker_equivalence import (CRASHED, LEASE_PORT, Lease, Responder, add_tests, check_fixtures, identification,
+                                     pairs, run)
 from support.workers import builds
 
 BOOST_DIDS = (0x4201, 0x4205, 0x5889, 0x4A49, 0x580F, 0xDA12, 0x56D7, 0x586F, 0x4300)
@@ -607,6 +608,9 @@ class GaugeEquivalence:
                 self.assertTrue(measured.agrees(reference_timing[key]),
                                 f"{key}: {label} {measured}, {reference_label} {reference_timing[key]}")
             self.assertNotIn(expected.get("code"), CRASHED, f"{reference_label} crashed")
+
+    def test_fixtures_cover_every_scenario(self):
+        check_fixtures(self, self.worker, self.scenarios)
 
 
 class BoostDeckEquivalence(GaugeEquivalence, unittest.TestCase):

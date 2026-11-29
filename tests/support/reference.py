@@ -82,13 +82,24 @@ def fixture_path(worker):
 _loaded = {}
 
 
-def recorded(worker, name):
-    """The C's recorded result for scenario name, or None when it has none."""
+def _scenarios(worker):
     if worker not in _loaded:
         path = fixture_path(worker)
-        _loaded[worker] = json.loads(path.read_text())["scenarios"] if path.is_file() else {}
-    data = _loaded[worker].get(name)
+        _loaded[worker] = json.loads(path.read_text(encoding="utf-8"))["scenarios"] if path.is_file() else {}
+    return _loaded[worker]
+
+
+def recorded(worker, name):
+    """The C's recorded result for scenario name, or None when it has none."""
+    data = _scenarios(worker).get(name)
     return None if data is None else revived(data)
+
+
+def uncovered(worker, scenarios):
+    """(scenarios with no recorded result, recorded results with no scenario), each sorted. Both must be empty: in
+    fixtures mode a scenario with no recording would check nothing."""
+    names, kept = set(scenarios), set(_scenarios(worker))
+    return sorted(names - kept), sorted(kept - names)
 
 
 def present(worker):

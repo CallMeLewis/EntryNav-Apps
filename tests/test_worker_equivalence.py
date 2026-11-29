@@ -777,7 +777,8 @@ def pairs(worker, scenario, name):
     recorded = reference.recorded(worker, name)
     if reference.mode(worker) == "fixtures":
         if recorded is None:
-            raise unittest.SkipTest(f"tests/fixtures has no {worker} result for this scenario")
+            raise AssertionError(f"tests/fixtures has no {worker} result for this scenario: record it with "
+                                 "tests/record_fixtures.py while the C exists")
         return [("the recorded C", recorded, label, scenario(command(folder, worker)))
                 for label, folder in reference.present(worker)]
     runs = [(label, scenario(command(folder, worker))) for label, folder in builds()]
@@ -802,6 +803,16 @@ class Equivalence:
                 self.assertLess(abs(seconds - expected_seconds), TOLERANCE,
                                 f"{label} took {seconds:.2f} s, {reference_label} {expected_seconds:.2f} s")
             self.assertNotIn(expected["code"], CRASHED, f"{reference_label} crashed")
+
+    def test_fixtures_cover_every_scenario(self):
+        check_fixtures(self, self.worker, self.scenarios)
+
+
+def check_fixtures(case, worker, scenarios):
+    """tests/fixtures/<worker>.json records every scenario, and nothing else."""
+    missing, extra = reference.uncovered(worker, scenarios)
+    case.assertEqual(missing, [], f"tests/fixtures/{worker}.json lacks these scenarios: tests/record_fixtures.py")
+    case.assertEqual(extra, [], f"tests/fixtures/{worker}.json records scenarios that no longer exist")
 
 
 def add_tests(case, scenarios):
