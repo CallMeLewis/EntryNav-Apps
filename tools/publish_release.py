@@ -332,6 +332,31 @@ def publish(args):
     verify(args)
 
 
+def publish_dev(args):
+    """Packages and publishes to Flare Drive's dev catalog (updates.darkzone.dev/dev/) without tagging GitHub or
+    touching production releases. Requires a pre-release version like 0.1.4-test.1."""
+    version = args.version.strip()
+    if not VERSION.match(version) or "-" not in version:
+        sys.exit(f"FAIL: dev version {version!r} must be a test or beta version (e.g. 0.1.4-test.1).")
+    head = output("git", "rev-parse", "HEAD")
+    plugins = chosen(args.ids)
+    out = ROOT / "dist" / "dev"
+    out.mkdir(parents=True, exist_ok=True)
+    run(sys.executable, "tools/package_release.py", "--workers", args.workers, "--version", version, out, *plugins)
+    for plugin in plugins:
+        archive = out / f"{plugin}-{version}-armhf.tar"
+        data = archive.read_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            notes_file = Path(folder) / "notes.txt"
+            notes_file.write_text(args.notes, encoding="utf-8", newline="\n")
+            flare_publish("--dev", "release", str(archive), "--manifest", str(ROOT / "catalog" / f"{plugin}.toml"),
+                          "--stability", "experimental", "--notes-file", str(notes_file),
+                          "--source-commit", head, "--min-app", str(MIN_APP))
+            flare_publish("--dev", "describe", str(ROOT / "catalog" / f"{plugin}.toml"))
+        print(f"Published dev {plugin} {version} ({args.workers} workers, {hashlib.sha256(data).hexdigest()[:12]}…) from {head[:7]}.", flush=True)
+    flare_publish("--dev", "verify")
+
+
 def stability(args):
     index = live_catalog().get(chosen([args.id])[0])
     entries = [r for r in (index or {}).get("releases", []) if r["version"] == args.version]
@@ -365,6 +390,12 @@ def main():
     p.add_argument("--stable", action="store_true", help="label the apps stable in Flare Drive (default: experimental)")
     p.add_argument("--experimental", nargs="+", default=[], metavar="ID", help="apps that stay experimental with --stable")
     p.set_defaults(func=publish)
+    p = commands.add_parser("publish-dev", help="publish test archives to Flare Drive's dev catalog (no GitHub tag)")
+    p.add_argument("--version", required=True, help="test or beta version, e.g. 0.1.4-test.1")
+    p.add_argument("--workers", choices=["rust", "c"], default="rust", help="worker build to package (default: rust)")
+    p.add_argument("--notes", default="Dev test build with Rust workers.", help="short release note")
+    p.add_argument("ids", nargs="*", help="plugins to publish (default: all)")
+    p.set_defaults(func=publish_dev)
     p = commands.add_parser("stability")
     p.add_argument("id")
     p.add_argument("version")

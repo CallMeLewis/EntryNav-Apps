@@ -185,6 +185,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--workers", choices=WORKER_BUILDS, default=os.environ.get("ENA_RELEASE_WORKERS") or "rust",
                         help="the build of the workers and ena-gateway: rust (build/rust) or c (build-arm)")
+    parser.add_argument("--version", help="override VERSION (for dev catalog test archives)")
     parser.add_argument("out", nargs="?", type=Path, default=ROOT / "dist")
     parser.add_argument("ids", nargs="*")
     options = parser.parse_args(argv)
@@ -194,7 +195,7 @@ def main(argv=None):
     unknown = wanted - {p.id for p in PLUGINS}
     if unknown:
         fail(f"no plugin called {', '.join(sorted(unknown))}")
-    version = (ROOT / "VERSION").read_text().strip()
+    version = (options.version or (ROOT / "VERSION").read_text()).strip()
     if not VERSION.match(version):
         fail(f"VERSION {version!r} is not X.Y.Z, X.Y.Z-beta.N or X.Y.Z-test.N")
     epoch = source_epoch()
