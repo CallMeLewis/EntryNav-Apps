@@ -1,4 +1,4 @@
-# ShiftDeck in Flare Drive's plugin catalog (Flare Drive's design/dynamic-plugins.md, Plugin manifest).
+# ShiftDeck in Flare Drive's plugin catalog (Flare Drive's docs/dynamic-plugins.md, Plugin manifest).
 # tools/publish_release.py sends it with every release. The catalog already has this plugin, so name, summary,
 # description and order here only describe it; edit them on the publishing page (publish.darkzone.dev).
 # folder and worker can never change: installs on cars use them.
