@@ -333,6 +333,251 @@ class SetupTest(unittest.TestCase):
         self.install("shiftdeck")
         self.assertEqual(self.unit.rules(), RULES)
 
+    # ---- stability and hygiene regressions (fixes A to K) --------------------------------------------------------
+    def wrap_command(self, name: str, script: str):
+        """Replaces a command inside the pretend head unit with a wrapper, saving the original as <path>.real."""
+        path = name if name.startswith("/") else self.unit.sh(f"command -v {name}").stdout.strip()
+        self.assertTrue(path.startswith("/"), f"could not locate {name!r}")
+        real = f"{path}.real"
+        self.unit.writable()
+        try:
+            src = self.unit.path(path)
+            dst = self.unit.path(real)
+            if not os.path.lexists(dst):
+                src.rename(dst)
+            elif os.path.lexists(src):
+                src.unlink()
+            link = os.readlink(dst) if os.path.islink(dst) else ""
+            real_exec = f"{link} {os.path.basename(path)}" if "busybox" in link else real
+            src.write_text(script.replace("@REAL@", real_exec))
+            src.chmod(0o755)
+        finally:
+            self.unit.read_only()
+        return path
+
+    def unwrap_command(self, path: str):
+        real = f"{path}.real"
+        self.unit.writable()
+        try:
+            dst = self.unit.path(real)
+            if os.path.lexists(dst):
+                src = self.unit.path(path)
+                if os.path.lexists(src):
+                    src.unlink()
+                dst.rename(src)
+        finally:
+            self.unit.read_only()
+
+    def test_overlapping_runs_are_stopped_by_the_shared_lock(self):
+        self.install("boostdeck")
+        holder = self.unit.hold("/etc/version")
+        lock = self.unit.path("tmp/entrynav-apps-setup.lock")
+        lock.mkdir()
+        (lock / "pid").write_text(f"{holder.pid}\n")
+        try:
+            for cmd in (f"{setup('shiftdeck')} install", f"{installed('boostdeck')} uninstall",
+                        f"{installed('boostdeck')} tidy"):
+                out = self.sh(cmd, 1)
+                self.assertIn("another EntryNav-Apps install, removal or tidy is already running", out)
+            self.assertTrue(lock.is_dir(), "live lock must not be removed by another run")
+        finally:
+            self.unit.release()
+        # Once the holder is gone, the stale lock is cleared automatically.
+        self.install("shiftdeck")
+        self.assert_installed("shiftdeck")
+        self.assertFalse(lock.exists())
+
+    def test_dropped_stdout_after_write_still_finishes_post_write_steps(self):
+        # Simulate an SSH disconnect closing stdout right after the remount-ro line (SIGPIPE on next print).
+        cut = (
+            'while IFS= read -r line; do printf "%s\\n" "$line"; '
+            'case $line in *"System partition back to read-only."*) break ;; esac; done'
+        )
+        out = self.sh(f"{setup('shiftdeck')} install | {cut}", code=None)
+        self.assertIn("System partition back to read-only.", out)
+        self.assert_installed("shiftdeck")
+        self.assertEqual(self.unit.rules(), RULES)
+
+        # Same for uninstall while in use: the kept tidy copy must still be written to DATA.
+        self.unit.hold("/opt/hmi/data/ro/Plugins/ShiftDeck/libShiftDeck.so")
+        self.sh(f"{installed('shiftdeck')} uninstall | {cut}", code=None)
+        self.assert_absent("shiftdeck")
+        self.assertTrue(self.unit.path(f"{DATA}/shiftdeck-setup.sh").is_file())
+
+    def test_remount_back_to_read_only_retries_and_warns_when_stuck(self):
+        # Fail the first 2 remount,ro attempts, succeed on the 3rd.
+        mount_path = self.wrap_command("mount", """#!/bin/sh
+case " $* " in
+    *" remount,ro "*)
+        n=$(cat /tmp/ro-tries 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" >/tmp/ro-tries
+        [ "$n" -ge 3 ] || exit 1
+        ;;
+esac
+exec @REAL@ "$@"
+""")
+        try:
+            out = self.install("shiftdeck")
+            self.assertIn("System partition back to read-only.", out)
+            self.assertEqual(self.unit.path("tmp/ro-tries").read_text().strip(), "3")
+        finally:
+            self.unwrap_command(mount_path)
+
+        # Always fail remount,ro: must report the exact warning Flare Drive watches for and exit 1.
+        mount_path = self.wrap_command("mount", """#!/bin/sh
+case " $* " in
+    *" remount,ro "*) exit 1 ;;
+esac
+exec @REAL@ "$@"
+""")
+        try:
+            result = self.unit.sh(f"{setup('boostdeck')} install")
+            out = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, out)
+            self.assertIn("WARNING: the system partition is still writable.", out)
+        finally:
+            self.unwrap_command(mount_path)
+            self.unit.read_only()
+
+    def test_failed_rule_write_leaves_previous_install_intact_and_cleans_temp_rule(self):
+        # Simulate cp writing a partial/corrupt temp rules file and failing.
+        cp_path = self.wrap_command("cp", """#!/bin/sh
+for a in "$@"; do
+    case $a in
+        *.rules.new)
+            printf 'corrupt partial file\\n' >"$a"
+            exit 1
+            ;;
+    esac
+done
+exec @REAL@ "$@"
+""")
+        try:
+            out = self.sh(f"{setup('boostdeck')} install", 1)
+            self.assertIn("Install failed: the firewall rule could not be installed", out)
+            # Because rules install before swap_in, boostdeck was never swapped in and .rules.new was cleaned up.
+            self.assert_absent("boostdeck")
+            self.assertFalse(self.unit.path("etc/firewall/.entrynav-boostdeck.rules.new").exists())
+            self.assertEqual(self.leftovers(), [])
+        finally:
+            self.unwrap_command(cp_path)
+
+        # A clean install immediately afterwards must succeed.
+        self.install("boostdeck")
+        self.assert_installed("boostdeck")
+
+    def test_failed_uninstall_move_keeps_firewall_rule(self):
+        self.install("shiftdeck")
+        mv_path = self.wrap_command("mv", """#!/bin/sh
+case " $* " in
+    *"/opt/hmi/data/ro/Plugins/ShiftDeck /opt/.entrynav-shiftdeck.old"*) exit 1 ;;
+esac
+exec @REAL@ "$@"
+""")
+        try:
+            out = self.sh(f"{installed('shiftdeck')} uninstall", 1)
+            self.assertIn("Not everything could be removed", out)
+            # App is still installed, so its firewall rule must still be present.
+            self.assert_installed("shiftdeck")
+        finally:
+            self.unwrap_command(mv_path)
+
+    def test_purging_the_last_app_keeps_another_apps_tidy_script_and_settings(self):
+        self.install("boostdeck")
+        self.install("shiftdeck")
+        self.unit.path(f"{DATA}/gateway-ip.txt").write_text(GATEWAY + "\n")
+        self.unit.path(f"{DATA}/boostdeck-temperature").write_text("C\n")
+        self.unit.path(f"{DATA}/shiftdeck-speed").write_text("MPH\n")
+
+        # Remove boostdeck while iDrive holds it open, keeping its tidy script and setting.
+        self.unit.hold("/opt/hmi/data/ro/Plugins/BoostDeck/libBoostDeck.so")
+        self.sh(f"{installed('boostdeck')} uninstall")
+        self.assertTrue(self.unit.path(f"{DATA}/boostdeck-setup.sh").is_file())
+
+        # Purge the last remaining installed app (shiftdeck).
+        self.sh(f"{installed('shiftdeck')} uninstall --purge")
+        self.assertFalse(self.unit.path(f"{DATA}/shiftdeck-speed").exists())
+        self.assertFalse(self.unit.path(f"{DATA}/gateway-ip.txt").exists())
+        # BoostDeck's tidy script and setting must still be intact.
+        self.assertTrue(self.unit.path(f"{DATA}/boostdeck-setup.sh").is_file())
+        self.assertTrue(self.unit.path(f"{DATA}/boostdeck-temperature").is_file())
+
+        # After reboot (release), boostdeck's kept tidy script still cleans up its .old folder.
+        self.unit.release()
+        self.assertIn("Tidied.", self.sh(f"sh /{DATA}/boostdeck-setup.sh tidy"))
+        self.assertEqual(self.leftovers(), [])
+        self.assertFalse(self.unit.path(f"{DATA}/boostdeck-setup.sh").exists())
+        self.assertTrue(self.unit.path(f"{DATA}/boostdeck-temperature").is_file())
+
+    def test_tidy_checks_basics_and_does_not_remount_when_still_in_use(self):
+        self.install("boostdeck")
+        self.unit.hold("/opt/hmi/data/ro/Plugins/BoostDeck/libBoostDeck.so")
+        self.install("boostdeck")
+
+        # Non-root check must stop tidy immediately.
+        id_path = self.wrap_command("id", "#!/bin/sh\necho 1000\n")
+        try:
+            out = self.sh(f"{installed('boostdeck')} tidy", 1)
+            self.assertIn("STOP  run as root", out)
+        finally:
+            self.unwrap_command(id_path)
+
+        # While the only leftover is still in use, tidy must fail without remounting / writable.
+        mount_path = self.wrap_command("mount", """#!/bin/sh
+echo "$*" >>/tmp/mount-calls
+exec @REAL@ "$@"
+""")
+        try:
+            out = self.sh(f"{installed('boostdeck')} tidy", 1)
+            self.assertIn("Still in use", out)
+            self.assertFalse(self.unit.path("tmp/mount-calls").exists(), "tidy must not remount / when nothing is removable")
+        finally:
+            self.unwrap_command(mount_path)
+
+    def test_loader_failure_without_missing_symbol_text_stops_install(self):
+        # A valid 32-bit ARM ELF header + PT_DYNAMIC phdr pointing past EOF: linking() sees "dynamic", and the car's
+        # real loader fails with a non-zero exit code without printing "not found" or "undefined symbol".
+        header = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01".ljust(16, b"\0"), 3, 40, 1, 0, 52, 0,
+                             0x05000400, 52, 32, 1, 0, 0, 0)
+        phdr_dynamic = struct.pack("<8I", 2, 0x10000, 0x10000, 0x10000, 64, 64, 6, 4)
+        self.replace_in_release("boostdeck", "libBoostDeck.so", header + phdr_dynamic)
+        out = self.sh(f"{setup('boostdeck')} check", 1)
+        self.assertIn("STOP  libBoostDeck.so: the car's loader failed to check it", out)
+
+    def test_empty_frameworks_and_unreadable_space_do_not_pass(self):
+        # Empty frameworks.md5 in a release stops check.
+        fw_path = self.unit.path(f"tmp/shiftdeck-{VERSION}/frameworks.md5")
+        fw_path.write_text("")
+        sums = self.unit.path(f"tmp/shiftdeck-{VERSION}/MD5SUMS")
+        empty_md5 = hashlib.md5(b"").hexdigest()
+        sums.write_text("".join(f"{empty_md5}  frameworks.md5\n" if line.endswith("  frameworks.md5")
+                                else line + "\n" for line in sums.read_text().splitlines()))
+        out = self.sh(f"{setup('shiftdeck')} check", 1)
+        self.assertIn("frameworks.md5 has no checksums", out)
+
+        # Empty frameworks.md5 on an installed app reports changed, not as checked.
+        self.install("boostdeck")
+        self.unit.put("opt/hmi/data/ro/Plugins/BoostDeck/frameworks.md5", "")
+        self.assertIn("app framework: changed since the installation", self.sh(f"{installed('boostdeck')} status"))
+
+        # Missing du output must fail space check rather than treating need as 0.
+        du_path = self.wrap_command("du", "#!/bin/sh\nexit 1\n")
+        try:
+            out = self.sh(f"{setup('boostdeck')} check", 1)
+            self.assertIn("the free space on the system partition could not be read", out)
+        finally:
+            self.unwrap_command(du_path)
+
+    def test_status_does_not_append_to_setup_log(self):
+        self.install("shiftdeck")
+        log = self.unit.path("tmp/entrynav-apps-setup.log")
+        size_before = log.stat().st_size
+        for _ in range(5):
+            status = self.sh(f"{installed('shiftdeck')} status")
+            self.assertIn("files: intact", status)
+        self.assertEqual(log.stat().st_size, size_before)
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0], *sys.argv[1:]], verbosity=2)

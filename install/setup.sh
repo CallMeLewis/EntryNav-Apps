@@ -5,7 +5,7 @@
 #
 #   sh setup.sh check                every check of the installation; writes nothing
 #   sh setup.sh install              the same checks, then the installation, if and only if they all pass
-#   sh setup.sh status               what is installed and in what state; writes nothing but its log
+#   sh setup.sh status               what is installed and in what state; writes nothing
 #   sh setup.sh gateway [IP]         finds the diagnostic gateway (or checks IP) and saves it for the apps
 #   sh setup.sh tidy                 deletes what an earlier operation had to leave until a restart
 #   sh setup.sh uninstall [--purge]  removes everything it installed; --purge also deletes its settings
@@ -18,13 +18,16 @@
 #     worker, ena-gateway and this script, and /etc/firewall/entrynav-<id>.rules (its first line marks it), which BMW's
 #     iptables-firewall runs at start-up to let the app reach the gateway on TCP 6801. Nothing of BMW's is changed;
 #   - only once every check has passed; the partition is read-only before, and goes back to read-only within seconds;
-#   - the new version is first copied to a working folder (/opt/.entrynav-<id>.new) and checked against MD5SUMS. The
-#     app's folder only changes by renaming a whole folder, so a power cut leaves the previous or the new version;
+#   - the new version is first copied to a working folder (/opt/.entrynav-<id>.new) and checked against MD5SUMS. On an
+#     update, the previous folder is moved aside to /opt/.entrynav-<id>.old and the new one moved into place; a power
+#     cut between those two renames leaves both copies set aside until a reinstall recovers it;
 #   - the folder it replaces (/opt/.entrynav-<id>.old) is deleted afterwards, unless iDrive still has the app loaded:
 #     deleting it would keep the partition writable. tidy deletes it after a restart;
-#   - hang-ups and Ctrl-C are ignored while the partition is writable, and leaving always makes it read-only again.
+#   - install, removal and tidy share a lock (/tmp/entrynav-apps-setup.lock) so two runs cannot overlap;
+#   - hang-ups and Ctrl-C are ignored while the partition is writable, leaving always retries putting it back to
+#     read-only, and hang-ups stay ignored through the post-write steps so a dropped SSH link cannot cut them short.
 # The gateway's address, shared by the apps, and their settings live in /var/local/data/EntryNavApps, on the data
-# partition. Each run is logged to /tmp/entrynav-apps-setup.log.
+# partition. Each run other than status is logged to /tmp/entrynav-apps-setup.log.
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -56,12 +59,14 @@ FIREWALL=/usr/local/bin/iptables-firewall
 DATA=/var/local/data/EntryNavApps
 GATEWAY_FILE=$DATA/gateway-ip.txt
 LOG=/tmp/entrynav-apps-setup.log
+LOCK=/tmp/entrynav-apps-setup.lock
+FW_SUMS=/tmp/entrynav-$ID-fw.$$
 SELF_COPY=/tmp/entrynav-$ID-setup.sh
 KEPT_COPY=$DATA/$ID-setup.sh
 LOADER=/lib/ld-linux-armhf.so.3
 LIBS=/opt/hmi/lib:/usr/local/lib:/usr/lib:/lib
 MARGIN_KB=1024
-NEEDED_COMMANDS="cat cp date df du grep hexdump id iptables ls md5sum mkdir mount mv rm sed sync usleep"
+NEEDED_COMMANDS="cat cp date df du grep hexdump id iptables ls md5sum mkdir mount mv rm rmdir sed sync usleep"
 # File systems on which a rename survives a power cut whole (journalled or log-structured).
 SAFE_FILESYSTEMS="ext3 ext4 ubifs jffs2 yaffs yaffs2 f2fs btrfs xfs"
 # Firewall rules, as iptables arguments, the ones the rules file makes at start-up: HSFZ out, and the gateway search
@@ -78,6 +83,9 @@ RULE_HSFZ_OLD="OUTPUT -d 169.254.0.0/16 -p tcp --dport 6801 -j ACCEPT"
 STOPS=0
 WARNS=0
 WRITABLE=0
+REMOUNT_FAILED=0
+LOCK_HELD=0
+FW_READY=0
 
 say() {
     printf '%s\n' "$*" 2>/dev/null
@@ -189,23 +197,69 @@ rules_ours_or_missing() {
 
 # Whether a running program maps, holds open or stands in a folder.
 in_use() {
-    for _map in /proc/[0-9]*/maps; do
-        if [ -r "$_map" ] && grep -qF "$1/" "$_map" 2>/dev/null; then
-            return 0
-        fi
-    done
-    for _fds in /proc/[0-9]*/fd; do
-        # One ls per process rather than one readlink per open file.
-        # shellcheck disable=SC2010 # /proc names are numbers
-        if [ -d "$_fds" ] && ls -l "$_fds" 2>/dev/null | grep -qF -- "-> $1/"; then
-            return 0
-        fi
-    done
+    if grep -qsF -- "$1/" /proc/[0-9]*/maps; then
+        return 0
+    fi
+    # One ls across all open fds and cwds instead of one per process.
+    # shellcheck disable=SC2010 # /proc names are numbers
+    if ls -l /proc/[0-9]*/fd 2>/dev/null | grep -q -e "-> $1/" -e "-> $1\$"; then
+        return 0
+    fi
     # shellcheck disable=SC2010 # /proc names are numbers
     if ls -ld /proc/[0-9]*/cwd 2>/dev/null | grep -q -e "-> $1/" -e "-> $1\$"; then
         return 0
     fi
     return 1
+}
+
+# Whether file $1 exists and holds at least one MD5 checksum line (an empty file makes md5sum -c exit 0).
+has_checksums() {
+    [ -r "$1" ] && grep -q '^[0-9a-f]\{32\}  ' "$1" 2>/dev/null
+}
+
+# Shared lock across all EntryNav-Apps plugins so install, removal and tidy cannot overlap on the system partition.
+acquire_lock() {
+    _attempt=0
+    while [ "$_attempt" -lt 2 ]; do
+        if mkdir "$LOCK" 2>/dev/null; then
+            printf '%s\n' "$$" >"$LOCK/pid" 2>/dev/null
+            LOCK_HELD=1
+            return 0
+        fi
+        _owner=
+        [ -r "$LOCK/pid" ] && read -r _owner _rest <"$LOCK/pid"
+        if [ -z "$_owner" ] && [ "$_attempt" = 0 ]; then
+            usleep 100000
+            [ -r "$LOCK/pid" ] && read -r _owner _rest <"$LOCK/pid"
+        fi
+        case $_owner in
+            '' | *[!0-9]*) return 1 ;;
+        esac
+        if kill -0 "$_owner" 2>/dev/null; then
+            return 1
+        fi
+        _stale="$LOCK.stale.$$"
+        if mv "$LOCK" "$_stale" 2>/dev/null; then
+            rm -rf "$_stale" 2>/dev/null
+        fi
+        _attempt=$((_attempt + 1))
+    done
+    return 1
+}
+
+release_lock() {
+    if [ "$LOCK_HELD" = 1 ]; then
+        rm -rf "$LOCK" 2>/dev/null
+        LOCK_HELD=0
+    fi
+}
+
+on_exit() {
+    if [ "$WRITABLE" = 1 ]; then
+        end_write
+    fi
+    rm -f "$FW_SUMS" 2>/dev/null
+    release_lock
 }
 
 leftovers() {
@@ -255,7 +309,7 @@ check_archive() {
         stop "the release is incomplete: $SOURCE is missing (unpack the whole archive)"
         return 1
     fi
-    if (cd "$SRC" && md5sum -c MD5SUMS >/dev/null 2>>"$LOG"); then
+    if has_checksums "$SRC/MD5SUMS" && (cd "$SRC" && md5sum -c MD5SUMS >/dev/null 2>>"$LOG"); then
         ok "$NAME $(cat "$SRC/VERSION"): every file matches MD5SUMS"
     else
         stop "the release is damaged: a file does not match MD5SUMS (download it again)"
@@ -300,8 +354,25 @@ check_layout() {
 
 # The app runs inside iDrive: it was built and checked against one version of iDrive's app framework. Another version
 # doesn't stop the install, at the owner's own risk; check_libraries still stops when something the app needs is missing.
+# Fingerprints the car's framework libraries once into FW_SUMS so record_frameworks reuses them without hashing again
+# while the system partition is writable.
 check_frameworks() {
-    if md5sum -c "$SRC/frameworks.md5" >/dev/null 2>>"$LOG"; then
+    FW_READY=0
+    rm -f "$FW_SUMS" 2>/dev/null
+    if ! has_checksums "$SRC/frameworks.md5"; then
+        stop "the release's frameworks.md5 has no checksums"
+        return
+    fi
+    _files=$(sed -n 's/^[0-9a-f]\{32\}  //p' "$SRC/frameworks.md5")
+    # A file this car lacks is left out: check_libraries still stops if the app needs it.
+    # shellcheck disable=SC2086 # one path per word; the framework's paths hold no spaces
+    md5sum $_files >"$FW_SUMS" 2>>"$LOG"
+    _fw_rc=$?
+    if has_checksums "$FW_SUMS"; then
+        FW_READY=1
+    fi
+    if [ "$_fw_rc" = 0 ] && [ "$FW_READY" = 1 ] &&
+        [ "$(sed -n '/^[0-9a-f]\{32\}  /p' "$SRC/frameworks.md5")" = "$(cat "$FW_SUMS")" ]; then
         ok "iDrive's app framework is the version the app was checked against"
     else
         warn "iDrive's app framework differs from the version the app was checked against (firmware $(firmware)): it installs anyway, at your own risk"
@@ -335,13 +406,17 @@ check_existing() {
 
 check_space() {
     _need=$(du -sk "$SRC/$SOURCE" 2>/dev/null | { read -r _kb _rest; echo "$_kb"; })
-    _free=$(df -k / 2>/dev/null | sed -n '$p' | { read -r _a _b _c _avail _rest; echo "$_avail"; })
-    case $_need$_free in
-        '' | *[!0-9]*)
+    _free=$(df -Pk / 2>/dev/null | sed -n '$p' | { read -r _a _b _c _avail _rest; echo "$_avail"; })
+    case $_need/$_free in
+        /* | */ | *[!0-9/]*)
             stop "the free space on the system partition could not be read"
             return
             ;;
     esac
+    if [ "$_need" -le 0 ]; then
+        stop "the free space on the system partition could not be read"
+        return
+    fi
     if [ "$_free" -ge $((_need * 2 + MARGIN_KB)) ]; then
         ok "space: $_free KB free, $_need KB needed"
     else
@@ -432,12 +507,18 @@ check_libraries() {
         fi
         case $_kind in
             dynamic)
-                _out=$(LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=yes LD_LIBRARY_PATH=$LIBS "$LOADER" "$_f" 2>&1 |
-                    grep -E 'not found|undefined symbol|not defined in file')
-                if [ -n "$_out" ]; then
+                _trace=$(LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=yes LD_LIBRARY_PATH=$LIBS "$LOADER" "$_f" 2>&1)
+                _rc=$?
+                _out=$(printf '%s\n' "$_trace" | grep -E 'not found|undefined symbol|not defined in file')
+                if [ "$_rc" != 0 ] || [ -n "$_out" ]; then
                     _failed=1
-                    stop "${_f##*/}: something it needs is missing on this car"
-                    printf '%s\n' "$_out" | while read -r _line; do say "        $_line"; done
+                    if [ -n "$_out" ]; then
+                        stop "${_f##*/}: something it needs is missing on this car"
+                        printf '%s\n' "$_out" | while read -r _line; do say "        $_line"; done
+                    else
+                        stop "${_f##*/}: the car's loader failed to check it (exit $_rc)"
+                        printf '%s\n' "$_trace" | while read -r _line; do [ -n "$_line" ] && say "        $_line"; done
+                    fi
                 fi
                 ;;
             static)
@@ -478,7 +559,7 @@ do_checks() {
 # ---- writing the system partition -------------------------------------------------------------------------------------
 begin_write() {
     trap '' HUP INT QUIT TERM PIPE
-    trap end_write EXIT
+    trap on_exit EXIT
     sync
     if ! mount -o remount,rw / 2>>"$LOG"; then
         say "The system partition could not be made writable: nothing was changed."
@@ -494,16 +575,28 @@ begin_write() {
 
 end_write() {
     if [ "$WRITABLE" = 1 ]; then
-        sync
-        if mount -o remount,ro / 2>>"$LOG" && root_read_only; then
+        _try=0
+        while [ "$_try" -lt 10 ]; do
+            sync
+            if mount -o remount,ro / 2>>"$LOG" && root_read_only; then
+                WRITABLE=0
+                say "System partition back to read-only."
+                break
+            fi
+            _try=$((_try + 1))
+            if [ "$_try" -lt 10 ]; then
+                usleep 500000
+            fi
+        done
+        if [ "$WRITABLE" = 1 ]; then
             WRITABLE=0
-            say "System partition back to read-only."
-        else
+            REMOUNT_FAILED=1
             say "WARNING: the system partition is still writable. Restart the unit now (reboot): it always starts"
             say "read-only. See $LOG."
         fi
     fi
-    trap - EXIT HUP INT QUIT TERM PIPE
+    # Keep HUP and PIPE ignored through post-write steps so a dropped SSH link cannot cut them short.
+    trap - INT QUIT TERM
 }
 
 # Deletes a working folder, or keeps it while a program still uses it (then returns 1).
@@ -531,14 +624,19 @@ stage() {
 }
 
 # The sums of iDrive's app framework on this car now, which status compares with to tell a software update since the
-# install. The release's own sums name the version the app was checked against, which this car may not have.
+# install. Reuses the sums check_frameworks already computed before the partition became writable.
 record_frameworks() {
+    if [ "$FW_READY" = 1 ] && [ -r "$FW_SUMS" ]; then
+        cp "$FW_SUMS" "$NEW/frameworks.md5" 2>>"$LOG" || return 1
+        has_checksums "$NEW/frameworks.md5"
+        return $?
+    fi
     _files=$(sed -n 's/^[0-9a-f]\{32\}  //p' "$SRC/frameworks.md5")
     [ -n "$_files" ] || return 1
     # A file this car lacks is left out: check_libraries has already stopped if the app needs it.
     # shellcheck disable=SC2086 # one path per word; the framework's paths hold no spaces
     md5sum $_files >"$NEW/frameworks.md5" 2>>"$LOG"
-    [ -f "$NEW/frameworks.md5" ]
+    has_checksums "$NEW/frameworks.md5"
 }
 
 # The installed folder aside, the new one in place, the old one back if that fails.
@@ -557,30 +655,48 @@ swap_in() {
 
 install_rules() {
     rm -f "$RULES_NEW"
-    cp "$SRC/etc/firewall/entrynav-$ID.rules" "$RULES_NEW" 2>>"$LOG" || return 1
-    [ "$(sed -n 1p "$RULES_NEW")" = "$RULES_MARK" ] || return 1
-    mv -f "$RULES_NEW" "$RULES" 2>>"$LOG" || return 1
+    if ! cp "$SRC/etc/firewall/entrynav-$ID.rules" "$RULES_NEW" 2>>"$LOG" ||
+        [ "$(sed -n 1p "$RULES_NEW" 2>/dev/null)" != "$RULES_MARK" ] ||
+        ! mv -f "$RULES_NEW" "$RULES" 2>>"$LOG"; then
+        rm -f "$RULES_NEW"
+        return 1
+    fi
     sync
 }
 
 do_install() {
+    STOPS=0
+    check_basics
+    if [ "$STOPS" != 0 ]; then
+        say "Not installed: $STOPS check(s) failed."
+        exit 1
+    fi
+    if ! acquire_lock; then
+        say "Not installed: another EntryNav-Apps install, removal or tidy is already running."
+        exit 1
+    fi
     if ! do_checks; then
         say "Not installed: $STOPS check(s) failed."
         exit 1
     fi
     begin_write || exit 1
     _failed=
+    _had_rules=0
+    [ -e "$RULES" ] && _had_rules=1
     for _d in $(leftovers); do
         remove_leftover "$_d" || _failed="an earlier version is still in use"
     done
     if [ -z "$_failed" ] && ! stage; then
         _failed="the files could not be copied and checked"
     fi
-    if [ -z "$_failed" ] && ! swap_in; then
-        _failed="the new version could not be moved in place"
-    fi
     if [ -z "$_failed" ] && ! install_rules; then
         _failed="the firewall rule could not be installed"
+    fi
+    if [ -z "$_failed" ] && ! swap_in; then
+        if [ "$_had_rules" = 0 ]; then
+            rm -f "$RULES"
+        fi
+        _failed="the new version could not be moved in place"
     fi
     _kept=
     for _d in $(leftovers); do
@@ -605,11 +721,22 @@ do_install() {
         say "Without the gateway the app shows no data. Run 'sh $TARGET/setup.sh gateway' with the ignition on."
     fi
     say "Restart iDrive (hold the volume knob for 30 seconds) to load $NAME under My Vehicle."
+    if [ "$REMOUNT_FAILED" = 1 ]; then
+        exit 1
+    fi
 }
 
 do_uninstall() {
     STOPS=0
     check_basics
+    if [ "$STOPS" != 0 ]; then
+        say "Nothing was removed."
+        exit 1
+    fi
+    if ! acquire_lock; then
+        say "Nothing was removed: another EntryNav-Apps install, removal or tidy is already running."
+        exit 1
+    fi
     if ! root_read_only; then
         stop "the system partition is writable right now ($(root_field options)): restart the unit first (reboot)"
     fi
@@ -635,11 +762,14 @@ do_uninstall() {
     _kept=
     if [ -e "$TARGET" ] || [ -e "$RULES" ] || [ -e "$RULES_NEW" ] || [ -n "$(leftovers)" ]; then
         begin_write || exit 1
-        rm -f "$RULES" "$RULES_NEW"
-        sync
         if [ -e "$TARGET" ]; then
             remove_leftover "$OLD" && mv "$TARGET" "$OLD" 2>>"$LOG"
         fi
+        rm -f "$RULES_NEW"
+        if [ ! -e "$TARGET" ]; then
+            rm -f "$RULES"
+        fi
+        sync
         for _d in $(leftovers); do
             remove_leftover "$_d" || _kept=1
         done
@@ -660,7 +790,7 @@ do_uninstall() {
             rm -f "$DATA/$_s"
         done
         if ! sibling_installed; then
-            rm -rf "$DATA"
+            rm -f "$GATEWAY_FILE" "$GATEWAY_FILE.new"
         fi
         say "Settings deleted."
     fi
@@ -671,12 +801,24 @@ do_uninstall() {
         say "'sh $KEPT_COPY tidy' to delete them."
     else
         rm -f "$KEPT_COPY"
+        rmdir "$DATA" 2>/dev/null
         say "$NAME is uninstalled. Restart iDrive to take it off My Vehicle."
+    fi
+    if [ "$REMOUNT_FAILED" = 1 ]; then
+        exit 1
     fi
 }
 
 do_tidy() {
+    STOPS=0
     check_basics
+    if [ "$STOPS" != 0 ]; then
+        exit 1
+    fi
+    if ! acquire_lock; then
+        say "Nothing was tidied: another EntryNav-Apps install, removal or tidy is already running."
+        exit 1
+    fi
     if ! root_read_only; then
         say "The system partition is writable right now: restart the unit first (reboot)."
         exit 1
@@ -686,24 +828,39 @@ do_tidy() {
         say "Nothing to tidy."
         return 0
     fi
+    _removable=
     for _d in $_list; do
         if ! ours_or_missing "$_d"; then
             say "$_d was not made by EntryNav-Apps: it is left alone."
             exit 1
         fi
+        if ! in_use "$_d"; then
+            _removable=1
+        fi
     done
+    if [ -z "$_removable" ]; then
+        for _d in $_list; do
+            say "Kept until a restart (still in use): $_d"
+        done
+        say "Still in use: restart the unit (reboot), then run this again."
+        exit 1
+    fi
     begin_write || exit 1
     _pending=
     for _d in $_list; do
         remove_leftover "$_d" || _pending=1
     done
     end_write
+    if [ "$REMOUNT_FAILED" = 1 ]; then
+        exit 1
+    fi
     if [ -n "$_pending" ]; then
         say "Still in use: restart the unit (reboot), then run this again."
         exit 1
     fi
     if ! installed; then
         rm -f "$KEPT_COPY"
+        rmdir "$DATA" 2>/dev/null
     fi
     say "Tidied."
 }
@@ -727,7 +884,7 @@ do_status() {
         say "firewall rule: missing"
     fi
     # Against the sums recorded at the install (record_frameworks); "as checked" is the line Flare Drive reads.
-    if md5sum -c "$TARGET/frameworks.md5" >/dev/null 2>>"$LOG"; then
+    if has_checksums "$TARGET/frameworks.md5" && md5sum -c "$TARGET/frameworks.md5" >/dev/null 2>>"$LOG"; then
         say "app framework: as checked"
     else
         say "app framework: changed since the installation"
@@ -759,12 +916,17 @@ iptables_del() {
 
 # The rules file's three rules, in force now: the file only loads at start-up.
 add_rules() {
+    _add_rc=0
     # shellcheck disable=SC2086 # a rule's words are separate iptables arguments
-    iptables_add $RULE_HSFZ
+    iptables_add $RULE_HSFZ || _add_rc=1
     # shellcheck disable=SC2086 # a rule's words are separate iptables arguments
-    iptables_add $RULE_IDENT_OUT
+    iptables_add $RULE_IDENT_OUT || _add_rc=1
     # shellcheck disable=SC2086 # a rule's words are separate iptables arguments
-    iptables_add $RULE_IDENT_IN
+    iptables_add $RULE_IDENT_IN || _add_rc=1
+    if [ "$_add_rc" != 0 ]; then
+        say "WARNING: could not add the live firewall rules (iptables failed); they take effect after a restart. See $LOG."
+    fi
+    return $_add_rc
 }
 
 del_rules() {
@@ -882,7 +1044,12 @@ case $command in
         fi
         ;;
 esac
-printf '\n== %s %s %s\n' "$ID" "$command" "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" >>"$LOG" 2>/dev/null
+if [ "$command" = status ]; then
+    LOG=/dev/null
+else
+    printf '\n== %s %s %s\n' "$ID" "$command" "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" >>"$LOG" 2>/dev/null
+fi
+trap on_exit EXIT
 
 case $command in
     check)

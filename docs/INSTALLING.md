@@ -54,7 +54,7 @@ changes.
 - Installed apps live in `/opt/hmi/data/ro/Plugins` on the system partition, each with its own firewall rule in
   `/etc/firewall` because the head unit drops outgoing connections by default.
 - Settings and the saved gateway address live in `/var/local/data/EntryNavApps` on the data partition.
-- Updates replace an app's folder with a single whole-folder rename, so a power cut leaves either the previous version
-  or the new one.
+- Updates stage the new version beside the old one, move the old folder aside, then rename the new folder into place.
+  A power cut between those two renames leaves both copies set aside; installing again recovers it.
 - For Bootmod3 Suite, the worker tries each CustomROM marker address that bootmod3's own app checks. To set an address
   by hand, write eight hex digits to `/var/local/data/EntryNavApps/bm3-marker-address`.
