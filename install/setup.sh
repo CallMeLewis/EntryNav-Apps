@@ -5,7 +5,7 @@
 #
 #   sh setup.sh check                every check of the installation; writes nothing
 #   sh setup.sh install              the same checks, then the installation, if and only if they all pass
-#   sh setup.sh status               what is installed and in what state; writes nothing
+#   sh setup.sh status               what is installed and in what state; writes nothing to the log or system partition
 #   sh setup.sh gateway [IP]         finds the diagnostic gateway (or checks IP) and saves it for the apps
 #   sh setup.sh tidy                 deletes what an earlier operation had to leave until a restart
 #   sh setup.sh uninstall [--purge]  removes everything it installed; --purge also deletes its settings
@@ -61,7 +61,7 @@ GATEWAY_FILE=$DATA/gateway-ip.txt
 LOG=/tmp/entrynav-apps-setup.log
 LOCK=/tmp/entrynav-apps-setup.lock
 FW_SUMS=/tmp/entrynav-$ID-fw.$$
-SELF_COPY=/tmp/entrynav-$ID-setup.sh
+SELF_COPY=/tmp/entrynav-$ID-setup.$$.sh
 KEPT_COPY=$DATA/$ID-setup.sh
 LOADER=/lib/ld-linux-armhf.so.3
 LIBS=/opt/hmi/lib:/usr/local/lib:/usr/lib:/lib
@@ -86,6 +86,7 @@ WRITABLE=0
 REMOUNT_FAILED=0
 LOCK_HELD=0
 FW_READY=0
+RULES_ADDED=0
 
 say() {
     printf '%s\n' "$*" 2>/dev/null
@@ -200,47 +201,72 @@ in_use() {
     if grep -qsF -- "$1/" /proc/[0-9]*/maps; then
         return 0
     fi
+    _pat=$(printf '%s\n' "$1" | sed 's/\./\\./g')
     # One ls across all open fds and cwds instead of one per process.
     # shellcheck disable=SC2010 # /proc names are numbers
-    if ls -l /proc/[0-9]*/fd 2>/dev/null | grep -q -e "-> $1/" -e "-> $1\$"; then
+    if ls -l /proc/[0-9]*/fd 2>/dev/null | grep -q -e "-> $_pat/" -e "-> $_pat\$"; then
         return 0
     fi
     # shellcheck disable=SC2010 # /proc names are numbers
-    if ls -ld /proc/[0-9]*/cwd 2>/dev/null | grep -q -e "-> $1/" -e "-> $1\$"; then
+    if ls -ld /proc/[0-9]*/cwd 2>/dev/null | grep -q -e "-> $_pat/" -e "-> $_pat\$"; then
         return 0
     fi
     return 1
 }
 
-# Whether file $1 exists and holds at least one MD5 checksum line (an empty file makes md5sum -c exit 0).
+# Whether file $1 exists and holds at least one MD5 checksum line with a file path (an empty file makes md5sum -c exit 0).
 has_checksums() {
-    [ -r "$1" ] && grep -q '^[0-9a-f]\{32\}  ' "$1" 2>/dev/null
+    [ -r "$1" ] && grep -q '^[0-9a-f]\{32\}  [^ ]' "$1" 2>/dev/null
 }
 
 # Shared lock across all EntryNav-Apps plugins so install, removal and tidy cannot overlap on the system partition.
+# Ownership is stored as $LOCK/owner.<pid> so stale recovery can only reclaim the exact dead owner, and release_lock
+# only deletes its own marker before rmdir (never rm -rf).
 acquire_lock() {
     _attempt=0
-    while [ "$_attempt" -lt 2 ]; do
+    while [ "$_attempt" -lt 3 ]; do
         if mkdir "$LOCK" 2>/dev/null; then
-            printf '%s\n' "$$" >"$LOCK/pid" 2>/dev/null
-            LOCK_HELD=1
-            return 0
+            if : >"$LOCK/owner.$$" 2>/dev/null; then
+                LOCK_HELD=1
+                return 0
+            fi
+            rmdir "$LOCK" 2>/dev/null
+            return 1
         fi
-        _owner=
-        [ -r "$LOCK/pid" ] && read -r _owner _rest <"$LOCK/pid"
-        if [ -z "$_owner" ] && [ "$_attempt" = 0 ]; then
+        _owner_file=
+        for _f in "$LOCK"/owner.*; do
+            if [ -e "$_f" ]; then
+                _owner_file=$_f
+                break
+            fi
+        done
+        if [ -z "$_owner_file" ] && [ "$_attempt" -lt 2 ]; then
             usleep 100000
-            [ -r "$LOCK/pid" ] && read -r _owner _rest <"$LOCK/pid"
+            if [ ! -d "$LOCK" ]; then
+                _attempt=$((_attempt + 1))
+                continue
+            fi
+            for _f in "$LOCK"/owner.*; do
+                if [ -e "$_f" ]; then
+                    _owner_file=$_f
+                    break
+                fi
+            done
         fi
+        if [ -z "$_owner_file" ]; then
+            return 1
+        fi
+        _owner=${_owner_file##*/owner.}
         case $_owner in
             '' | *[!0-9]*) return 1 ;;
         esac
         if kill -0 "$_owner" 2>/dev/null; then
             return 1
         fi
-        _stale="$LOCK.stale.$$"
-        if mv "$LOCK" "$_stale" 2>/dev/null; then
-            rm -rf "$_stale" 2>/dev/null
+        # Atomically claim this exact dead owner's marker; only one reclaimer can win the mv.
+        if mv "$_owner_file" "$LOCK/stale.$$" 2>/dev/null; then
+            rm -f "$LOCK/stale.$$" 2>/dev/null
+            rmdir "$LOCK" 2>/dev/null
         fi
         _attempt=$((_attempt + 1))
     done
@@ -249,7 +275,8 @@ acquire_lock() {
 
 release_lock() {
     if [ "$LOCK_HELD" = 1 ]; then
-        rm -rf "$LOCK" 2>/dev/null
+        rm -f "$LOCK/owner.$$" 2>/dev/null
+        rmdir "$LOCK" 2>/dev/null
         LOCK_HELD=0
     fi
 }
@@ -259,6 +286,9 @@ on_exit() {
         end_write
     fi
     rm -f "$FW_SUMS" 2>/dev/null
+    case $SELF in
+        /tmp/entrynav-"$ID"-setup.*.sh) rm -f "$SELF" 2>/dev/null ;;
+    esac
     release_lock
 }
 
@@ -408,7 +438,7 @@ check_space() {
     _need=$(du -sk "$SRC/$SOURCE" 2>/dev/null | { read -r _kb _rest; echo "$_kb"; })
     _free=$(df -Pk / 2>/dev/null | sed -n '$p' | { read -r _a _b _c _avail _rest; echo "$_avail"; })
     case $_need/$_free in
-        /* | */ | *[!0-9/]*)
+        /* | */ | */*/* | *[!0-9/]*)
             stop "the free space on the system partition could not be read"
             return
             ;;
@@ -596,7 +626,10 @@ end_write() {
         fi
     fi
     # Keep HUP and PIPE ignored through post-write steps so a dropped SSH link cannot cut them short.
-    trap - INT QUIT TERM
+    # Restore INT and TERM to exit through on_exit so the lock and temp files are still cleaned up.
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap - QUIT
 }
 
 # Deletes a working folder, or keeps it while a program still uses it (then returns 1).
@@ -672,6 +705,7 @@ do_install() {
         exit 1
     fi
     if ! acquire_lock; then
+        stop "another EntryNav-Apps install, removal or tidy is already running"
         say "Not installed: another EntryNav-Apps install, removal or tidy is already running."
         exit 1
     fi
@@ -683,6 +717,7 @@ do_install() {
     _failed=
     _had_rules=0
     [ -e "$RULES" ] && _had_rules=1
+    _keep_old=0
     for _d in $(leftovers); do
         remove_leftover "$_d" || _failed="an earlier version is still in use"
     done
@@ -696,10 +731,16 @@ do_install() {
         if [ "$_had_rules" = 0 ]; then
             rm -f "$RULES"
         fi
+        if [ ! -e "$TARGET" ] && [ -e "$OLD" ]; then
+            _keep_old=1
+        fi
         _failed="the new version could not be moved in place"
     fi
     _kept=
     for _d in $(leftovers); do
+        if [ "$_keep_old" = 1 ] && [ "$_d" = "$OLD" ]; then
+            continue
+        fi
         remove_leftover "$_d" || _kept=1
     done
     end_write
@@ -734,7 +775,8 @@ do_uninstall() {
         exit 1
     fi
     if ! acquire_lock; then
-        say "Nothing was removed: another EntryNav-Apps install, removal or tidy is already running."
+        stop "another EntryNav-Apps install, removal or tidy is already running"
+        say "Not uninstalled: another EntryNav-Apps install, removal or tidy is already running."
         exit 1
     fi
     if ! root_read_only; then
@@ -816,6 +858,7 @@ do_tidy() {
         exit 1
     fi
     if ! acquire_lock; then
+        stop "another EntryNav-Apps install, removal or tidy is already running"
         say "Nothing was tidied: another EntryNav-Apps install, removal or tidy is already running."
         exit 1
     fi
@@ -825,6 +868,10 @@ do_tidy() {
     fi
     _list=$(leftovers)
     if [ -z "$_list" ]; then
+        if ! installed; then
+            rm -f "$KEPT_COPY"
+            rmdir "$DATA" 2>/dev/null
+        fi
         say "Nothing to tidy."
         return 0
     fi
@@ -916,6 +963,10 @@ iptables_del() {
 
 # The rules file's three rules, in force now: the file only loads at start-up.
 add_rules() {
+    if [ "$RULES_ADDED" = 1 ]; then
+        return 0
+    fi
+    RULES_ADDED=1
     _add_rc=0
     # shellcheck disable=SC2086 # a rule's words are separate iptables arguments
     iptables_add $RULE_HSFZ || _add_rc=1
@@ -924,7 +975,7 @@ add_rules() {
     # shellcheck disable=SC2086 # a rule's words are separate iptables arguments
     iptables_add $RULE_IDENT_IN || _add_rc=1
     if [ "$_add_rc" != 0 ]; then
-        say "WARNING: could not add the live firewall rules (iptables failed); they take effect after a restart. See $LOG."
+        say "Note: could not add the live firewall rules (iptables failed); they take effect after a restart. See $LOG."
     fi
     return $_add_rc
 }
@@ -1050,6 +1101,9 @@ else
     printf '\n== %s %s %s\n' "$ID" "$command" "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" >>"$LOG" 2>/dev/null
 fi
 trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 case $command in
     check)

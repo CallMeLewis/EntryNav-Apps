@@ -373,16 +373,16 @@ class SetupTest(unittest.TestCase):
         holder = self.unit.hold("/etc/version")
         lock = self.unit.path("tmp/entrynav-apps-setup.lock")
         lock.mkdir()
-        (lock / "pid").write_text(f"{holder.pid}\n")
+        (lock / f"owner.{holder.pid}").write_text("")
         try:
             for cmd in (f"{setup('shiftdeck')} install", f"{installed('boostdeck')} uninstall",
                         f"{installed('boostdeck')} tidy"):
                 out = self.sh(cmd, 1)
-                self.assertIn("another EntryNav-Apps install, removal or tidy is already running", out)
-            self.assertTrue(lock.is_dir(), "live lock must not be removed by another run")
+                self.assertIn("STOP  another EntryNav-Apps install, removal or tidy is already running", out)
+            self.assertTrue((lock / f"owner.{holder.pid}").exists(), "live lock must not be removed by another run")
         finally:
             self.unit.release()
-        # Once the holder is gone, the stale lock is cleared automatically.
+        # Once the holder is gone, the stale owner marker is reclaimed and cleared automatically.
         self.install("shiftdeck")
         self.assert_installed("shiftdeck")
         self.assertFalse(lock.exists())
@@ -398,11 +398,27 @@ class SetupTest(unittest.TestCase):
         self.assert_installed("shiftdeck")
         self.assertEqual(self.unit.rules(), RULES)
 
-        # Same for uninstall while in use: the kept tidy copy must still be written to DATA.
+        # Uninstall --purge prints "Settings deleted." before copying KEPT_COPY, so SIGPIPE fires beforehand.
         self.unit.hold("/opt/hmi/data/ro/Plugins/ShiftDeck/libShiftDeck.so")
-        self.sh(f"{installed('shiftdeck')} uninstall | {cut}", code=None)
+        self.sh(f"{installed('shiftdeck')} uninstall --purge | {cut}", code=None)
         self.assert_absent("shiftdeck")
         self.assertTrue(self.unit.path(f"{DATA}/shiftdeck-setup.sh").is_file())
+        self.unit.release()
+        self.sh(f"sh /{DATA}/shiftdeck-setup.sh tidy")
+
+        # Explicit SIGHUP sent right after remount-ro must not kill post-write add_rules.
+        self.unit.path("run/iptables-rules").unlink(missing_ok=True)
+        hup_script = (
+            f"{setup('boostdeck')} install >/tmp/hup-out 2>&1 & pid=$!; "
+            "n=0; while [ $n -lt 100 ]; do "
+            "  grep -q 'System partition back to read-only.' /tmp/hup-out 2>/dev/null && break; "
+            "  usleep 50000; n=$((n + 1)); "
+            "done; "
+            "kill -HUP $pid 2>/dev/null; wait $pid"
+        )
+        self.sh(hup_script)
+        self.assert_installed("boostdeck")
+        self.assertEqual(self.unit.rules(), RULES)
 
     def test_remount_back_to_read_only_retries_and_warns_when_stuck(self):
         # Fail the first 2 remount,ro attempts, succeed on the 3rd.
@@ -424,24 +440,36 @@ exec @REAL@ "$@"
         finally:
             self.unwrap_command(mount_path)
 
-        # Always fail remount,ro: must report the exact warning Flare Drive watches for and exit 1.
+        # Always fail remount,ro AND live iptables: remount must try 10 times, exit 1, and keep WARNING: reserved
+        # for the remount failure (not shadowed by a second WARNING from add_rules).
         mount_path = self.wrap_command("mount", """#!/bin/sh
 case " $* " in
-    *" remount,ro "*) exit 1 ;;
+    *" remount,ro "*)
+        n=$(cat /tmp/ro-fail-tries 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" >/tmp/ro-fail-tries
+        exit 1
+        ;;
 esac
 exec @REAL@ "$@"
 """)
+        iptables_path = self.wrap_command("iptables", "#!/bin/sh\nexit 1\n")
         try:
             result = self.unit.sh(f"{setup('boostdeck')} install")
             out = result.stdout + result.stderr
             self.assertEqual(result.returncode, 1, out)
-            self.assertIn("WARNING: the system partition is still writable.", out)
+            self.assertEqual(self.unit.path("tmp/ro-fail-tries").read_text().strip(), "10")
+            warnings = [line for line in out.splitlines() if line.startswith("WARNING")]
+            self.assertEqual(len(warnings), 1, out)
+            self.assertIn("system partition is still writable", warnings[0])
+            self.assertEqual(out.count("could not add the live firewall rules"), 1, out)
         finally:
+            self.unwrap_command(iptables_path)
             self.unwrap_command(mount_path)
             self.unit.read_only()
 
     def test_failed_rule_write_leaves_previous_install_intact_and_cleans_temp_rule(self):
-        # Simulate cp writing a partial/corrupt temp rules file and failing.
+        # First test a failed fresh install: rules fail before swap_in and .rules.new is cleaned up.
         cp_path = self.wrap_command("cp", """#!/bin/sh
 for a in "$@"; do
     case $a in
@@ -456,16 +484,50 @@ exec @REAL@ "$@"
         try:
             out = self.sh(f"{setup('boostdeck')} install", 1)
             self.assertIn("Install failed: the firewall rule could not be installed", out)
-            # Because rules install before swap_in, boostdeck was never swapped in and .rules.new was cleaned up.
             self.assert_absent("boostdeck")
             self.assertFalse(self.unit.path("etc/firewall/.entrynav-boostdeck.rules.new").exists())
             self.assertEqual(self.leftovers(), [])
         finally:
             self.unwrap_command(cp_path)
 
-        # A clean install immediately afterwards must succeed.
+        # Install cleanly, then verify a failed rule write during an update leaves the existing install and rules intact.
         self.install("boostdeck")
         self.assert_installed("boostdeck")
+        old_rules = self.rules_file("boostdeck").read_text()
+        cp_path = self.wrap_command("cp", """#!/bin/sh
+for a in "$@"; do
+    case $a in
+        *.rules.new)
+            printf 'corrupt partial file\\n' >"$a"
+            exit 1
+            ;;
+    esac
+done
+exec @REAL@ "$@"
+""")
+        try:
+            out = self.sh(f"{setup('boostdeck')} install", 1)
+            self.assertIn("Install failed: the firewall rule could not be installed", out)
+            self.assert_installed("boostdeck")
+            self.assertEqual(self.rules_file("boostdeck").read_text(), old_rules)
+            self.assertFalse(self.unit.path("etc/firewall/.entrynav-boostdeck.rules.new").exists())
+        finally:
+            self.unwrap_command(cp_path)
+
+        # If swap_in fails on a fresh install after install_rules succeeded, the newly created rules file is removed.
+        mv_path = self.wrap_command("mv", """#!/bin/sh
+case " $* " in
+    *"/opt/.entrynav-shiftdeck.new /opt/hmi/data/ro/Plugins/ShiftDeck"*) exit 1 ;;
+esac
+exec @REAL@ "$@"
+""")
+        try:
+            out = self.sh(f"{setup('shiftdeck')} install", 1)
+            self.assertIn("Install failed: the new version could not be moved in place", out)
+            self.assert_absent("shiftdeck")
+            self.assertEqual(self.leftovers(), [])
+        finally:
+            self.unwrap_command(mv_path)
 
     def test_failed_uninstall_move_keeps_firewall_rule(self):
         self.install("shiftdeck")
@@ -515,11 +577,12 @@ exec @REAL@ "$@"
         self.unit.hold("/opt/hmi/data/ro/Plugins/BoostDeck/libBoostDeck.so")
         self.install("boostdeck")
 
-        # Non-root check must stop tidy immediately.
+        # Non-root check must stop tidy immediately before checking leftovers or remounting.
         id_path = self.wrap_command("id", "#!/bin/sh\necho 1000\n")
         try:
             out = self.sh(f"{installed('boostdeck')} tidy", 1)
             self.assertIn("STOP  run as root", out)
+            self.assertNotIn("Still in use", out)
         finally:
             self.unwrap_command(id_path)
 
